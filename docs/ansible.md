@@ -22,18 +22,18 @@ never imports a device adapter or issues direct HTTP requests.
 | --- | --- |
 | `swos.api.facts` | Gather selected normalized read groups as `ansible_facts.swos` |
 | `swos.api.device_name` | Set or clear the device name |
-| `swos.api.port_name` | Set or clear an Ethernet port 1-5 name |
-| `swos.api.port_configuration` | Manage enabled, negotiation, speed/duplex, and flow control on ports 1-5 |
+| `swos.api.port_name` | Set or clear an Ethernet port 1-6 name |
+| `swos.api.port_configuration` | Manage enabled, negotiation, speed/duplex, and flow control on ports 1-6 |
 | `swos.api.snmp_configuration` | Manage complete SNMP service state with secret input and redacted write results |
 | `swos.api.snmp_metadata` | Manage SNMP contact and location while preserving service/community fields |
-| `swos.api.static_hosts` | Declare the complete ordered static-host table for ports 1-5 |
-| `swos.api.rstp_port` | Manage per-port RSTP enable state on ports 1-5 |
-| `swos.api.forwarding_port_policy` | Manage lock, lock-on-first, and egress rate on ports 1-5 |
-| `swos.api.vlan_port_policy` | Manage mode, receive, default/forced VLAN ID, and egress policy on ports 1-5 |
+| `swos.api.static_hosts` | Declare the complete ordered static-host table for ports 1-6 |
+| `swos.api.rstp_port` | Manage per-port RSTP enable state on ports 1-6 |
+| `swos.api.forwarding_port_policy` | Manage lock, lock-on-first, and egress rate on ports 1-6 |
+| `swos.api.vlan_port_policy` | Manage mode, receive, default/forced VLAN ID, and egress policy on ports 1-6 |
 | `swos.api.system_configuration` | Manage complete system, management, IGMP, and discovery configuration |
 | `swos.api.admin_password` | Rotate and verify the administrator password without returning secrets |
 | `swos.api.acl_rules` | Declare the complete ordered ACL table |
-| `swos.api.vlan_table` | Declare the complete ordered VLAN table while preserving management-port membership |
+| `swos.api.vlan_table` | Declare the complete ordered VLAN table |
 | `swos.api.rstp_bridge` | Manage bridge-global RSTP configuration |
 | `swos.api.forwarding_matrix` | Declare one complete Ethernet forwarding-matrix row |
 | `swos.api.forwarding_mirroring` | Manage source-port mirroring and the global mirror target |

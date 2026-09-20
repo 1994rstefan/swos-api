@@ -125,7 +125,7 @@ class DeviceAdapter(Protocol):
         ...
 
     def set_port_configuration(self, update: PortConfigurationUpdate) -> OperationResult[PortInfo]:
-        """Set and verify the configuration of one Ethernet port."""
+        """Set and verify the configuration of one switch port."""
 
         ...
 
@@ -357,7 +357,7 @@ class DeviceAdapter(Protocol):
         *,
         expected_current: tuple[VlanInfo, ...],
     ) -> OperationResult[tuple[VlanInfo, ...]]:
-        """Replace the VLAN table while preserving management-port membership."""
+        """Replace the VLAN table if fresh state matches the baseline."""
 
         ...
 

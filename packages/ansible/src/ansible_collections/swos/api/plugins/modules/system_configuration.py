@@ -36,7 +36,7 @@ options:
     description: Management source prefix length.
     type: int
   allowed_port_numbers:
-    description: Complete ascending set of management-allowed ports; port 6 must remain present.
+    description: Complete ascending set of management-allowed ports. An empty list clears the set.
     type: list
     elements: int
     choices: [1, 2, 3, 4, 5, 6]

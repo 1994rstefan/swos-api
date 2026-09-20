@@ -326,7 +326,7 @@ class PortNameUpdate(_DesiredStateModel):
 
 
 class ForcedPortNegotiation(_DesiredStateModel):
-    """Desired forced speed and duplex for one Ethernet port."""
+    """Desired forced speed and duplex for one switch port."""
 
     speed_bps: _StrictInt = Field(ge=1)
     duplex: Literal["full", "half"]
@@ -336,7 +336,7 @@ PortNegotiation: TypeAlias = Literal["auto"] | ForcedPortNegotiation
 
 
 class PortConfigurationUpdate(_DesiredStateModel):
-    """Desired configuration changes for one non-management Ethernet port."""
+    """Desired configuration changes for one switch port."""
 
     number: _StrictInt = Field(ge=1)
     enabled: _StrictBool | None = None
@@ -464,7 +464,7 @@ class PortForwardingInfo(BaseModel):
 
 
 class ForwardingPortPolicyUpdate(_DesiredStateModel):
-    """Desired lock and egress-rate changes for one non-management port."""
+    """Desired lock and egress-rate changes for one port."""
 
     number: _StrictInt = Field(ge=1)
     lock: _StrictBool | None = None
@@ -729,7 +729,7 @@ class RstpInfo(BaseModel):
 
 
 class RstpPortEnableUpdate(_DesiredStateModel):
-    """Desired RSTP enabled state for one non-management port."""
+    """Desired RSTP enabled state for one port."""
 
     number: _StrictInt = Field(ge=1)
     enabled: _StrictBool
@@ -834,7 +834,7 @@ class PortVlanInfo(BaseModel):
 
 
 class PortVlanPolicyUpdate(_DesiredStateModel):
-    """Desired VLAN policy changes for one non-management Ethernet port."""
+    """Desired VLAN policy changes for one switch port."""
 
     number: _StrictInt = Field(ge=1)
     mode: Annotated[VlanMode, BeforeValidator(_validate_string_enum)] | None = None

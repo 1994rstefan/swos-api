@@ -21,31 +21,32 @@ swosctl system configure --static-ip 192.0.2.10 --device office
 swosctl system configure --address-mode dhcp_only --readback-url http://192.0.2.20 --device office
 swosctl system configure --igmp-snooping on --igmp-version v3 --device office
 swosctl system configure --allow-port 1 --allow-port 6 --device office
+swosctl system configure --clear-allow-ports --device office
 swosctl system password set --new-password-env NEW_SWOS_PASSWORD --device office
 printf '%s\n' "$NEW_SWOS_PASSWORD" | swosctl system password set --new-password-stdin --device office
-swosctl port rename 1 Uplink --device office
-swosctl port configure 5 --state enabled --flow-control on --device office
-swosctl port configure 5 --negotiation auto --device office
-swosctl port configure 5 --negotiation forced --speed-bps 100000000 --duplex full --device office
+swosctl port rename 6 Uplink --device office
+swosctl port configure 6 --state enabled --flow-control on --device office
+swosctl port configure 6 --negotiation auto --device office
+swosctl port configure 6 --negotiation forced --speed-bps 100000000 --duplex full --device office
 swosctl snmp configure --enabled on --community-env SNMP_COMMUNITY --device office
 printf '%s\n' "$SNMP_COMMUNITY" | swosctl snmp configure --community-stdin --device office
 swosctl snmp metadata set --contact "Network Operations" --device office
 swosctl snmp metadata set --location "" --device office
-swosctl host add --mac 02:00:00:00:00:05 --vlan 10 --port 5 --device office
+swosctl host add --mac 02:00:00:00:00:05 --vlan 10 --port 6 --device office
 swosctl host remove --mac 02:00:00:00:00:05 --vlan 10 --device office
-swosctl acl add --ingress-port 5 --drop --device office
+swosctl acl add --ingress-port 6 --drop --device office
 swosctl acl remove 1 --device office
-swosctl rstp configure 5 --state disabled --device office
+swosctl rstp configure 6 --state disabled --device office
 swosctl rstp configure-bridge --bridge-priority 36864 --device office
 swosctl rstp configure-bridge --cost-mode long --forward-reserved-multicast off --device office
-swosctl forwarding configure 5 --lock on --device office
-swosctl forwarding configure 5 --lock-on-first off --egress-rate-bps 1000000 --device office
-swosctl forwarding configure 5 --egress-unlimited --device office
-swosctl forwarding configure-matrix 5 --destination-port 1 --destination-port 4 --device office
-swosctl forwarding configure-mirroring 5 --ingress on --target-port 4 --device office
-swosctl forwarding configure-mirroring 5 --ingress off --no-target --device office
-swosctl vlan configure-port 5 --egress strip --device office
-swosctl vlan set 10 --igmp-snooping on --port-mode 5=strip --device office
+swosctl forwarding configure 6 --lock on --device office
+swosctl forwarding configure 6 --lock-on-first off --egress-rate-bps 1000000 --device office
+swosctl forwarding configure 6 --egress-unlimited --device office
+swosctl forwarding configure-matrix 6 --destination-port 1 --destination-port 6 --device office
+swosctl forwarding configure-mirroring 6 --ingress on --target-port 6 --device office
+swosctl forwarding configure-mirroring 6 --ingress off --no-target --device office
+swosctl vlan configure-port 6 --egress strip --device office
+swosctl vlan set 10 --igmp-snooping on --port-mode 6=strip --device office
 swosctl vlan remove 10 --device office
 swosctl -o json port rename 1 Uplink --device office
 ```
@@ -71,7 +72,7 @@ MAC, identity, management source/prefix/ports/VLAN, independent VLAN lookup,
 IGMP snooping/querier/fast-leave/version, and discovery-protocol ports. Repeated
 port options describe the complete desired mask. Use `--unset-static-ip`,
 `--unset-admin-mac`, `--unset-allow-from`, or `--unset-allow-vlan` for wire-zero
-values, and the `--clear-*-ports` flags for empty non-management masks. The
+values, and the corresponding `--clear-*-ports` flags for empty port masks. The
 command reads and passes a complete `SystemInfo` baseline before writing.
 
 `--readback-url` is an operation parameter for address-mode and management VLAN
@@ -84,9 +85,7 @@ an active DHCP lease is provably already
 the current URL; the client never guesses a lease. When DHCP fallback is active
 at its configured static address, changing that static IP also derives and
 reconnects to the new address. An explicit URL cannot override a deterministic
-static target. DHCP-only static-IP staging remains rejected. Every management
-allowed-port mask must include port 6, and no
-system mask may change port 6's existing bit.
+static target. DHCP-only static-IP staging remains rejected.
 Unspecified, loopback, multicast, reserved, and limited-broadcast static IPv4
 targets are rejected before connecting; private and link-local unicast targets
 are accepted.
@@ -102,13 +101,11 @@ second write.
 
 RSTP and forwarding configuration commands are direct, non-interactive
 read/plan/write operations. They pass the initial read as a precondition, so an
-intervening configuration change aborts before POST. Only ports 1-5 are accepted.
+intervening configuration change aborts before POST. Ports 1-6 are accepted.
 The CSS106 profile advertises RSTP enable and bridge-global configuration plus
 lock, lock-on-first, egress rate, matrix, and mirroring mutation. Matrix
-destinations and mirror sources/targets accept only ports 1-5; a matrix row's
-existing port-6 relationship is preserved automatically. Omitting every
-`--destination-port` explicitly clears all Ethernet destinations while still
-preserving that port-6 relationship.
+destinations and mirror sources/targets accept ports 1-6. Omitting every
+`--destination-port` explicitly clears all destinations.
 RSTP port-enable and bridge priority/cost changes are rejected while the fresh
 effective Forward Reserved Multicast state is enabled. Changing that setting
 itself remains available, and unchanged disabled controls may be included.
@@ -118,22 +115,21 @@ can disrupt switching or management and may require a manual factory reset if a
 device partially applies a write. Commands do not prompt. Inspect current state
 and maintain an independent recovery path before using them.
 
-`vlan configure-port` accepts only ports 1-5 and passes the complete initial
+`vlan configure-port` accepts ports 1-6 and passes the complete initial
 per-port policy as its write precondition. `vlan set` and `vlan remove` plan a
-full-table replacement without exposing port 6 as an option. CSS106 keeps the
+full-table replacement with membership options for ports 1-6. CSS106 keeps the
 `vlan_table_write` capability advertised for the exact CSS106 profile.
 
 Static-host add updates the exact MAC/VLAN key in place and accepts repeatable
-`--port` options restricted to ports 1-5. CLI table mutations pass their read
+`--port` options for ports 1-6. CLI table mutations pass their read
 baseline to the adapter and abort if its fresh read differs. Every successful
 table mutation returns the complete verified table in JSON output.
 
 Typed `acl add` and numbered `acl remove` commands are implemented, including
-repeatable `--ingress-port` and `--redirect-port` options. ACL ingress cannot
-include management port 6. The exact CSS106 profile advertises `acl_write`.
+repeatable `--ingress-port` and `--redirect-port` options for ports 1-6. The
+exact CSS106 profile advertises `acl_write`.
 
-Port configuration writes accept only Ethernet ports 1-5. Port 6 is the SFP
-management path and cannot be renamed or configured. Forced negotiation requires
+Port name and configuration writes accept ports 1-6. Forced negotiation requires
 both `--speed-bps` (exactly `10000000` or `100000000`) and `--duplex`; auto
 negotiation preserves the dormant forced speed and duplex. Omitted options
 preserve their current values, and an update with no options is rejected.

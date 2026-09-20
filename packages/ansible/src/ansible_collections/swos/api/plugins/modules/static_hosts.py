@@ -26,11 +26,11 @@ options:
         type: int
         required: true
       port_numbers:
-        description: Destination Ethernet ports. May be empty for a drop entry.
+        description: Destination switch ports. May be empty for a drop entry.
         type: list
         elements: int
         default: []
-        choices: [1, 2, 3, 4, 5]
+        choices: [1, 2, 3, 4, 5, 6]
       drop:
         description: Drop matching traffic.
         type: bool
@@ -79,7 +79,7 @@ def main() -> None:
                         "type": "list",
                         "elements": "int",
                         "default": [],
-                        "choices": [1, 2, 3, 4, 5],
+                        "choices": [1, 2, 3, 4, 5, 6],
                     },
                     "drop": {"type": "bool", "default": False},
                     "mirror": {"type": "bool", "default": False},

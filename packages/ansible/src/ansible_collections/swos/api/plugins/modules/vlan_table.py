@@ -9,8 +9,6 @@ short_description: Manage the complete ordered SwOS VLAN table
 description:
   - Declares the complete VLAN table; list order declares device table order.
   - Every row must declare ports 1 through 6 exactly once.
-  - Protected management-port membership must match current state. An empty list removes all rows
-    only when doing so does not change management-port membership.
 version_added: "0.2.0"
 extends_documentation_fragment: [swos.api.connection]
 options:

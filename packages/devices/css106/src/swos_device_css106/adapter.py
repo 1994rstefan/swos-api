@@ -56,6 +56,7 @@ from swos_core.transport import HttpTransport
 
 from swos_device_css106.protocol import (
     MAX_PAYLOAD_BYTES,
+    PORT_COUNTS,
     ForwardingWriteState,
     SwOSValue,
     SystemConfigurationWriteState,
@@ -322,10 +323,10 @@ class CSS106Adapter:
         """Validate a port-name update without opening a transport."""
 
         validate_port_name(update.name)
-        self._validate_writable_port(update.number)
+        self._validate_port_number(update.number)
 
     def set_port_configuration(self, update: PortConfigurationUpdate) -> OperationResult[PortInfo]:
-        """Configure one Ethernet port with identity and complete-state guards."""
+        """Configure one switch port with identity and complete-state guards."""
 
         with self._transport_factory(self._connection) as transport:
             system_payload = transport.request(
@@ -382,7 +383,7 @@ class CSS106Adapter:
     ) -> None:
         """Validate port configuration against a fresh normalized read."""
 
-        self._validate_writable_port(update.number)
+        self._validate_port_number(update.number)
         if current.number != update.number:
             raise InvalidOperationError(
                 f"Expected current port {update.number}, received port {current.number}"
@@ -640,23 +641,6 @@ class CSS106Adapter:
             if ports is not None:
                 self._validate_system_mask_ports(ports, label)
 
-        desired_allowed_ports = (
-            management.allowed_port_numbers
-            if update.allowed_port_numbers is None
-            else update.allowed_port_numbers
-        )
-        if 6 not in desired_allowed_ports:
-            raise InvalidOperationError("CSS106 management allowed ports must include port 6")
-        if update.allowed_port_numbers is not None:
-            if (6 in update.allowed_port_numbers) != (6 in management.allowed_port_numbers):
-                raise InvalidOperationError("CSS106 system writes cannot change port 6 mask state")
-        for ports, existing in (
-            (update.igmp_fast_leave_port_numbers, igmp.fast_leave_port_numbers),
-            (update.discovery_protocol_port_numbers, current.discovery_protocol_port_numbers),
-        ):
-            if ports is not None and (6 in ports) != (6 in existing):
-                raise InvalidOperationError("CSS106 system writes cannot change port 6 mask state")
-
         if desired_mode is AddressMode.STATIC and desired_static_ip is None:
             raise InvalidOperationError(
                 "CSS106 static address mode requires a configured static IP"
@@ -816,7 +800,7 @@ class CSS106Adapter:
         *,
         expected_current: RstpInfo,
     ) -> OperationResult[RstpInfo]:
-        """Set one RSTP enable bit with baseline, identity, and port-6 guards."""
+        """Set one RSTP enable bit with baseline and identity guards."""
 
         with self._transport_factory(self._connection) as transport:
             before, _, before_rstp_data = self._read_rstp(transport)
@@ -853,7 +837,7 @@ class CSS106Adapter:
     ) -> None:
         """Validate an RSTP update against a fresh normalized read."""
 
-        self._validate_writable_port(update.number)
+        self._validate_port_number(update.number)
         port = next((item for item in current.ports if item.number == update.number), None)
         if port is None:
             raise InvalidOperationError(f"RSTP port {update.number} was not returned by the device")
@@ -941,15 +925,8 @@ class CSS106Adapter:
     ) -> None:
         """Validate forwarding policy against a fresh normalized read."""
 
-        self._validate_writable_port(update.number)
+        self._validate_port_number(update.number)
         self._require_numbered(current.ports, update.number, "forwarding port")
-        management = next((port for port in current.ports if port.number == 6), None)
-        if (
-            management is not None and (management.mirror_ingress or management.mirror_egress)
-        ) or current.mirror_target_port == 6:
-            raise InvalidOperationError(
-                "CSS106 forwarding writes require management port 6 to be absent from mirroring"
-            )
 
     def set_forwarding_matrix(
         self,
@@ -957,7 +934,7 @@ class CSS106Adapter:
         *,
         expected_current: ForwardingInfo,
     ) -> OperationResult[ForwardingInfo]:
-        """Set one forwarding row without changing relationships involving port 6."""
+        """Set one forwarding matrix row with baseline and read-back guards."""
 
         return self._set_forwarding(
             expected_current,
@@ -972,8 +949,7 @@ class CSS106Adapter:
     ) -> None:
         """Validate one forwarding row against a fresh normalized read."""
 
-        self._validate_forwarding_update_state(current)
-        self._validate_writable_port(update.number)
+        self._validate_port_number(update.number)
         port = next(
             (item for item in current.ports if item.number == update.number),
             None,
@@ -987,10 +963,6 @@ class CSS106Adapter:
             raise InvalidOperationError("Forwarding destination ports must be in ascending order")
         if any(number not in known_ports for number in update.destination_port_numbers):
             raise InvalidOperationError("Forwarding destinations must reference declared ports")
-        if (6 in update.destination_port_numbers) != (6 in port.destination_port_numbers):
-            raise InvalidOperationError(
-                "CSS106 forwarding writes cannot alter a destination relationship involving port 6"
-            )
 
     def set_forwarding_mirroring(
         self,
@@ -998,7 +970,7 @@ class CSS106Adapter:
         *,
         expected_current: ForwardingInfo,
     ) -> OperationResult[ForwardingInfo]:
-        """Set mirroring while rejecting management port 6 as source or target."""
+        """Set mirroring with baseline and read-back guards."""
 
         return self._set_forwarding(
             expected_current,
@@ -1013,12 +985,11 @@ class CSS106Adapter:
     ) -> None:
         """Validate mirroring against a fresh normalized read."""
 
-        self._validate_forwarding_update_state(current)
-        self._validate_writable_port(update.source_port_number)
+        self._validate_port_number(update.source_port_number)
         self._require_numbered(current.ports, update.source_port_number, "forwarding port")
         if update.mirror_target_port not in (None, "none"):
             assert isinstance(update.mirror_target_port, int)
-            self._validate_writable_port(update.mirror_target_port)
+            self._validate_port_number(update.mirror_target_port)
 
     def replace_static_hosts(
         self,
@@ -1108,7 +1079,7 @@ class CSS106Adapter:
         *,
         expected_current: tuple[PortVlanInfo, ...],
     ) -> OperationResult[tuple[PortVlanInfo, ...]]:
-        """Set one Ethernet port's complete VLAN policy with baseline guards."""
+        """Set one switch port's complete VLAN policy with baseline guards."""
 
         with self._transport_factory(self._connection) as transport:
             self._verify_identity(transport)
@@ -1153,7 +1124,7 @@ class CSS106Adapter:
     ) -> None:
         """Validate port VLAN policy against a fresh normalized read."""
 
-        self._validate_writable_port(update.number)
+        self._validate_port_number(update.number)
         self._require_numbered(current, update.number, "VLAN port")
 
     def replace_vlans(
@@ -1162,7 +1133,7 @@ class CSS106Adapter:
         *,
         expected_current: tuple[VlanInfo, ...],
     ) -> OperationResult[tuple[VlanInfo, ...]]:
-        """Replace the full VLAN table with baseline and port-6 membership guards."""
+        """Replace the full VLAN table with baseline and read-back guards."""
 
         content = encode_vlans(vlans, expected_current, self._identity)
         desired_state = vlan_table_write_state_from_payload(
@@ -1211,28 +1182,21 @@ class CSS106Adapter:
         if identity_from_system(parse_payload(system_payload)) != self._identity:
             raise ProtocolError("CSS106 identity changed after device probing")
 
-    def _validate_writable_port(self, number: int) -> None:
-        if number == 6:
-            raise InvalidOperationError("Port 6 is the SFP management port and cannot be modified")
-        if number < 1 or number > 5:
+    def _validate_port_number(self, number: int) -> None:
+        port_count = PORT_COUNTS.get(self._identity.product_code)
+        if port_count is None:
+            raise ProtocolError(f"Unknown CSS106 product {self._identity.product_code!r}")
+        if number < 1 or number > port_count:
             raise InvalidOperationError(
                 f"Port {number} does not exist on {self._identity.product_code}"
             )
 
-    @staticmethod
-    def _validate_forwarding_update_state(current: ForwardingInfo) -> None:
-        management = next((port for port in current.ports if port.number == 6), None)
-        if (
-            management is not None and (management.mirror_ingress or management.mirror_egress)
-        ) or current.mirror_target_port == 6:
-            raise InvalidOperationError(
-                "CSS106 forwarding writes require management port 6 to be absent from mirroring"
-            )
-
-    @staticmethod
-    def _validate_system_mask_ports(port_numbers: tuple[int, ...], label: str) -> None:
-        if any(number > 6 for number in port_numbers):
-            raise InvalidOperationError(f"CSS106 {label} ports must be between 1 and 6")
+    def _validate_system_mask_ports(self, port_numbers: tuple[int, ...], label: str) -> None:
+        port_count = PORT_COUNTS.get(self._identity.product_code)
+        if port_count is None:
+            raise ProtocolError(f"Unknown CSS106 product {self._identity.product_code!r}")
+        if any(number < 1 or number > port_count for number in port_numbers):
+            raise InvalidOperationError(f"CSS106 {label} ports must be between 1 and {port_count}")
         if port_numbers != tuple(sorted(port_numbers)):
             raise InvalidOperationError(f"CSS106 {label} ports must be in ascending order")
 

@@ -98,8 +98,9 @@ The CSS106 write tests change and restore the device name, SNMP configuration,
 port name, flow-control state, RSTP enable, lock, lock-on-first, egress rate, and
 selected system masks in `finally`. The system-mask tests toggle only port 5 in
 the discovery, IGMP fast-leave, or management allowed-port mask, one mask per
-test. They preserve port 6's exact mask state; management allowed-port tests
-also require and retain port 6 and assert the lockout-risk operation warning.
+test. In this development topology they preserve port 6's exact mask state;
+management allowed-port tests also require and retain the active management path
+and assert the lockout-risk operation warning.
 The fast-leave test runs only while global IGMP snooping is enabled. The
 per-port VLAN test changes only port 5's egress-header policy. Both kinds of
 test precompute their exact temporary configuration before POST. Cleanup
@@ -117,9 +118,10 @@ passed and restored as `SecretStr` without including its value in assertion
 output. These are representative full-SNMP hardware checks; each cycle
 preserves every other SNMP field.
 Each test changes one setting at a time. The name test always uses Ethernet port
-5; port 6 is the protected SFP management path and is never selected.
-The ordinary configuration, per-port RSTP, and forwarding-policy tests always
-target down port 5. Port 6 is the SFP management path and is always rejected.
+5; the hardware suite does not select port 6 because it carries this development
+topology's active management connection. The ordinary configuration, per-port
+RSTP, and forwarding-policy tests likewise target down port 5. Unit and contract
+tests cover the same operations on port 6 without imposing a library restriction.
 The hardware tests never disable an Ethernet port or change negotiation. Every
 ordinary VLAN policy test
 asserts that the SFP port-6 policy remains identical. System tests do not change

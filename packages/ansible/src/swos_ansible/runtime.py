@@ -256,7 +256,7 @@ def _port_name(
     check_mode: bool,
     warnings: tuple[SafetyWarning, ...],
 ) -> JsonObject:
-    number = _ethernet_port(params)
+    number = _port_number(params)
     current = _numbered(device.get_ports(), number, "port")
     desired_name = cast(str, params["name"])
     update = PortNameUpdate(number=number, name=desired_name)
@@ -277,7 +277,7 @@ def _port_configuration(
     check_mode: bool,
     warnings: tuple[SafetyWarning, ...],
 ) -> JsonObject:
-    number = _ethernet_port(params)
+    number = _port_number(params)
     enabled = _optional_bool(params, "enabled")
     flow_control = _optional_bool(params, "flow_control")
     negotiation = params.get("negotiation")
@@ -444,7 +444,7 @@ def _rstp_port(
     check_mode: bool,
     warnings: tuple[SafetyWarning, ...],
 ) -> JsonObject:
-    number = _ethernet_port(params)
+    number = _port_number(params)
     enabled = cast(bool, params["enabled"])
     current = device.get_rstp()
     port = _numbered(current.ports, number, "RSTP port")
@@ -473,7 +473,7 @@ def _forwarding_port_policy(
     check_mode: bool,
     warnings: tuple[SafetyWarning, ...],
 ) -> JsonObject:
-    number = _ethernet_port(params)
+    number = _port_number(params)
     lock = _optional_bool(params, "lock")
     lock_on_first = _optional_bool(params, "lock_on_first")
     rate = params.get("egress_rate_limit_bps")
@@ -522,7 +522,7 @@ def _vlan_port_policy(
     check_mode: bool,
     warnings: tuple[SafetyWarning, ...],
 ) -> JsonObject:
-    number = _ethernet_port(params)
+    number = _port_number(params)
     raw_mode = params.get("mode")
     raw_receive = params.get("receive")
     default_vlan_id = params.get("default_vlan_id")
@@ -695,16 +695,14 @@ def _forwarding_matrix(
     warnings: tuple[SafetyWarning, ...],
 ) -> JsonObject:
     del warnings
-    number = _ethernet_port(params)
+    number = _port_number(params)
     current = device.get_forwarding()
     port = _numbered(current.ports, number, "forwarding port")
     destinations = _port_numbers(
         params.get("destination_port_numbers"),
         "destination_port_numbers",
-        maximum=5,
+        maximum=6,
     )
-    if 6 in port.destination_port_numbers:
-        destinations = (*destinations, 6)
     update = ForwardingMatrixUpdate(number=number, destination_port_numbers=destinations)
     validation_warnings = device.validate_forwarding_matrix(update, current=current)
     desired_port = port.model_copy(update={"destination_port_numbers": destinations})
@@ -939,7 +937,7 @@ def _validate_operation_params(operation: str, params: Params) -> None:
             destination_port_numbers=_port_numbers(
                 params.get("destination_port_numbers"),
                 "destination_port_numbers",
-                maximum=5,
+                maximum=6,
             ),
         )
         return
@@ -951,8 +949,8 @@ def _validate_operation_params(operation: str, params: Params) -> None:
 
 def _validate_port_param(params: Params) -> int:
     number = params.get("port")
-    if type(number) is not int or number < 1 or number > 5:
-        raise ValueError("port must be an Ethernet port from 1 through 5")
+    if type(number) is not int or number < 1 or number > 6:
+        raise ValueError("port must be a switch port from 1 through 6")
     return number
 
 
@@ -1000,8 +998,8 @@ def _host(raw: object) -> HostEntry:
     if not isinstance(raw_ports, list) or any(type(number) is not int for number in raw_ports):
         raise ValueError("static host port_numbers must be a list of integers")
     ports = tuple(sorted(raw_ports))
-    if any(number < 1 or number > 5 for number in ports):
-        raise ValueError("static host port_numbers must contain only ports 1-5")
+    if any(number < 1 or number > 6 for number in ports):
+        raise ValueError("static host port_numbers must contain only ports 1-6")
     mac_address = raw.get("mac_address")
     vlan_id = raw.get("vlan_id")
     drop = raw.get("drop", False)
@@ -1116,11 +1114,8 @@ def _desired_acl_rules(params: Params) -> tuple[AclRule, ...]:
             raise ValueError(f"ACL rule number must match its ordered position {index}")
         data = dict(raw)
         data["number"] = number
-        for name, maximum in (
-            ("ingress_port_numbers", 5),
-            ("redirect_port_numbers", 6),
-        ):
-            data[name] = _port_numbers(data.get(name, []), name, maximum=maximum)
+        for name in ("ingress_port_numbers", "redirect_port_numbers"):
+            data[name] = _port_numbers(data.get(name, []), name, maximum=6)
         rules.append(AclRule.model_validate(data))
     return tuple(rules)
 
@@ -1170,12 +1165,12 @@ def _rstp_bridge_update(params: Params) -> RstpBridgeUpdate:
 
 def _forwarding_mirroring_update(params: Params) -> ForwardingMirroringUpdate:
     source = params.get("source_port_number")
-    if type(source) is not int or source < 1 or source > 5:
-        raise ValueError("source_port_number must be an Ethernet port from 1 through 5")
+    if type(source) is not int or source < 1 or source > 6:
+        raise ValueError("source_port_number must be a switch port from 1 through 6")
     target = params.get("mirror_target_port")
     if target is not None and target != "none":
-        if type(target) is not int or target < 1 or target > 5:
-            raise ValueError("mirror_target_port must be a port from 1 through 5 or 'none'")
+        if type(target) is not int or target < 1 or target > 6:
+            raise ValueError("mirror_target_port must be a port from 1 through 6 or 'none'")
     return ForwardingMirroringUpdate.model_validate(
         {
             "source_port_number": source,
@@ -1199,10 +1194,10 @@ def _port_numbers(value: object, label: str, *, maximum: int) -> tuple[int, ...]
     return numbers
 
 
-def _ethernet_port(params: Params) -> int:
+def _port_number(params: Params) -> int:
     number = cast(int, params["port"])
-    if number < 1 or number > 5:
-        raise ValueError("port must be an Ethernet port from 1 through 5")
+    if number < 1 or number > 6:
+        raise ValueError("port must be a switch port from 1 through 6")
     return number
 
 

@@ -8,7 +8,6 @@ module: forwarding_matrix
 short_description: Manage one complete SwOS forwarding matrix row
 description:
   - Declares all Ethernet destinations for one Ethernet source port.
-  - The protected management-port destination relationship is preserved automatically.
 version_added: "0.2.0"
 extends_documentation_fragment: [swos.api.connection]
 options:
@@ -16,13 +15,13 @@ options:
     description: Ethernet source port number.
     type: int
     required: true
-    choices: [1, 2, 3, 4, 5]
+    choices: [1, 2, 3, 4, 5, 6]
   destination_port_numbers:
     description: Complete Ethernet destination set. An empty list clears Ethernet destinations.
     type: list
     elements: int
     required: true
-    choices: [1, 2, 3, 4, 5]
+    choices: [1, 2, 3, 4, 5, 6]
 author:
   - 1994rstefan (@1994rstefan)
 """
@@ -50,12 +49,12 @@ def main() -> None:
     run_module(
         "forwarding_matrix",
         {
-            "port": {"type": "int", "required": True, "choices": [1, 2, 3, 4, 5]},
+            "port": {"type": "int", "required": True, "choices": [1, 2, 3, 4, 5, 6]},
             "destination_port_numbers": {
                 "type": "list",
                 "elements": "int",
                 "required": True,
-                "choices": [1, 2, 3, 4, 5],
+                "choices": [1, 2, 3, 4, 5, 6],
             },
         },
     )

@@ -152,7 +152,7 @@ def _port(
     )
 
 
-def _rstp(enabled: bool = False) -> RstpInfo:
+def _rstp(enabled: bool = False, number: int = 5) -> RstpInfo:
     return RstpInfo(
         bridge_priority=0x8000,
         cost_mode=RstpCostMode.LONG,
@@ -161,7 +161,7 @@ def _rstp(enabled: bool = False) -> RstpInfo:
         root_bridge_mac="02:00:00:00:00:01",
         ports=(
             RstpPortInfo(
-                number=5,
+                number=number,
                 enabled=enabled,
                 protocol=RstpProtocol.RSTP,
                 role=RstpRole.DISABLED,
@@ -175,12 +175,12 @@ def _rstp(enabled: bool = False) -> RstpInfo:
     )
 
 
-def _forwarding(rate: int | None = 1_000_000) -> ForwardingInfo:
+def _forwarding(rate: int | None = 1_000_000, number: int = 5) -> ForwardingInfo:
     return ForwardingInfo(
         ports=(
             PortForwardingInfo(
-                number=5,
-                destination_port_numbers=(5,),
+                number=number,
+                destination_port_numbers=(number,),
                 lock=False,
                 lock_on_first=False,
                 mirror_ingress=False,
@@ -225,9 +225,9 @@ def _forwarding_with_management() -> ForwardingInfo:
     )
 
 
-def _vlan_port(mode: VlanMode = VlanMode.OPTIONAL) -> PortVlanInfo:
+def _vlan_port(mode: VlanMode = VlanMode.OPTIONAL, number: int = 5) -> PortVlanInfo:
     return PortVlanInfo(
-        number=5,
+        number=number,
         mode=mode,
         receive=VlanReceiveMode.ANY,
         default_vlan_id=1,
@@ -351,9 +351,9 @@ def test_device_name_applies_core_result() -> None:
 
 def test_forced_port_configuration_check_mode_is_idempotent_and_projected() -> None:
     device = _device()
-    cast(Mock, device.get_ports).return_value = (_port(),)
+    cast(Mock, device.get_ports).return_value = (_port(6, name="Port6"),)
     params = {
-        "port": 5,
+        "port": 6,
         "negotiation": "forced",
         "speed_bps": 10_000_000,
         "duplex": "half",
@@ -571,7 +571,7 @@ def test_static_hosts_check_mode_never_replaces_table() -> None:
                 {
                     "mac_address": "02:00:00:00:00:05",
                     "vlan_id": 10,
-                    "port_numbers": [5],
+                    "port_numbers": [6],
                 }
             ]
         },
@@ -581,6 +581,7 @@ def test_static_hosts_check_mode_never_replaces_table() -> None:
 
     assert result["changed"] is True
     assert result["hosts"][0]["entry_type"] == "static"
+    assert result["hosts"][0]["port_numbers"] == [6]
     cast(Mock, device.replace_static_hosts).assert_not_called()
 
 
@@ -600,13 +601,25 @@ def test_rstp_write_uses_fresh_read_as_expected_baseline() -> None:
     assert cast(Mock, device.set_rstp_port_enabled).call_args.kwargs["expected_current"] == current
 
 
+def test_rstp_port_six_check_mode_is_accepted_and_projected() -> None:
+    device = _device()
+    cast(Mock, device.get_rstp).return_value = _rstp(number=6)
+
+    result = execute("rstp_port", {"port": 6, "enabled": True}, check_mode=True, device=device)
+
+    assert result["changed"] is True
+    assert result["rstp"]["ports"][0]["number"] == 6
+    assert result["rstp"]["ports"][0]["enabled"] is True
+    cast(Mock, device.set_rstp_port_enabled).assert_not_called()
+
+
 def test_forwarding_check_mode_supports_unlimited_rate() -> None:
     device = _device()
-    cast(Mock, device.get_forwarding).return_value = _forwarding()
+    cast(Mock, device.get_forwarding).return_value = _forwarding(number=6)
 
     result = execute(
         "forwarding_port_policy",
-        {"port": 5, "egress_rate_limit_bps": "unlimited"},
+        {"port": 6, "egress_rate_limit_bps": "unlimited"},
         check_mode=True,
         device=device,
     )
@@ -618,11 +631,11 @@ def test_forwarding_check_mode_supports_unlimited_rate() -> None:
 
 def test_vlan_check_mode_projects_only_requested_fields() -> None:
     device = _device()
-    cast(Mock, device.get_port_vlans).return_value = (_vlan_port(),)
+    cast(Mock, device.get_port_vlans).return_value = (_vlan_port(number=6),)
 
     result = execute(
         "vlan_port_policy",
-        {"port": 5, "mode": "strict", "default_vlan_id": 10},
+        {"port": 6, "mode": "strict", "default_vlan_id": 10},
         check_mode=True,
         device=device,
     )
@@ -633,11 +646,16 @@ def test_vlan_check_mode_projects_only_requested_fields() -> None:
     cast(Mock, device.set_port_vlan_policy).assert_not_called()
 
 
-def test_ports_outside_hardware_enabled_range_are_rejected() -> None:
+def test_port_six_name_check_mode_is_accepted_and_projected() -> None:
     device = _device()
+    cast(Mock, device.get_ports).return_value = (_port(6, name="Port6"),)
 
-    with pytest.raises(ValueError, match="1 through 5"):
-        execute("port_name", {"port": 6, "name": "SFP"}, device=device)
+    result = execute("port_name", {"port": 6, "name": "Uplink"}, check_mode=True, device=device)
+
+    assert result["changed"] is True
+    assert result["port"]["number"] == 6
+    assert result["port"]["name"] == "Uplink"
+    cast(Mock, device.set_port_name).assert_not_called()
 
 
 def test_check_mode_rejects_missing_write_capability() -> None:
@@ -688,7 +706,7 @@ def test_system_configuration_check_mode_projects_all_groups_and_passes_readback
         "name": "Office",
         "allow_from": "192.0.2.0",
         "allow_prefix_length": 24,
-        "allowed_port_numbers": [6, 2],
+        "allowed_port_numbers": [2],
         "allowed_vlan_id": 10,
         "independent_vlan_lookup": True,
         "igmp_enabled": True,
@@ -704,7 +722,7 @@ def test_system_configuration_check_mode_projects_all_groups_and_passes_readback
     assert result["changed"] is True
     assert result["system"]["name"] == "Office"
     assert result["system"]["static_ip"] is None
-    assert result["system"]["management"]["allowed_port_numbers"] == [2, 6]
+    assert result["system"]["management"]["allowed_port_numbers"] == [2]
     assert result["system"]["management"]["allowed_vlan_id"] == 10
     assert result["system"]["igmp"]["fast_leave_port_numbers"] == [1, 5]
     assert result["system"]["discovery_protocol_port_numbers"] == []
@@ -793,13 +811,14 @@ def test_acl_check_mode_derives_ordered_numbers_and_calls_public_validator() -> 
     cast(Mock, device.get_acl_rules).return_value = ()
     raw = _acl_rule().model_dump(mode="json")
     del raw["number"]
+    raw["ingress_port_numbers"] = [6]
 
     result = execute("acl_rules", {"rules": [raw]}, check_mode=True, device=device)
 
     assert result["changed"] is True
     assert result["rules"][0]["number"] == 1
     validated = cast(Mock, device.validate_acl_rules).call_args.args[0]
-    assert validated == (_acl_rule(),)
+    assert validated[0].ingress_port_numbers == (6,)
     cast(Mock, device.replace_acl_rules).assert_not_called()
 
 
@@ -906,6 +925,20 @@ def test_vlan_check_mode_requires_complete_port_membership_before_connect() -> N
     discover.assert_not_called()
 
 
+def test_vlan_table_check_mode_projects_explicit_port_six_membership() -> None:
+    device = _device()
+    current = (_vlan(10, 0),)
+    cast(Mock, device.get_vlans).return_value = current
+    desired = current[0].model_dump(mode="json")
+    desired["ports"][5]["mode"] = "strip"
+
+    result = execute("vlan_table", {"vlans": [desired]}, check_mode=True, device=device)
+
+    assert result["changed"] is True
+    assert result["vlans"][0]["ports"][5] == {"port_number": 6, "mode": "strip"}
+    cast(Mock, device.replace_vlans).assert_not_called()
+
+
 def test_rstp_bridge_check_mode_projects_only_requested_fields() -> None:
     device = _device()
     current = _rstp()
@@ -925,21 +958,41 @@ def test_rstp_bridge_check_mode_projects_only_requested_fields() -> None:
     cast(Mock, device.set_rstp_bridge).assert_not_called()
 
 
-def test_forwarding_matrix_preserves_management_destination_in_check_mode() -> None:
+def test_forwarding_matrix_honors_complete_explicit_destinations_in_check_mode() -> None:
     device = _device()
     current = _forwarding_with_management()
     cast(Mock, device.get_forwarding).return_value = current
 
     result = execute(
         "forwarding_matrix",
-        {"port": 5, "destination_port_numbers": [5, 2]},
+        {"port": 6, "destination_port_numbers": [5, 2]},
         check_mode=True,
         device=device,
     )
 
-    assert result["forwarding"]["ports"][0]["destination_port_numbers"] == [2, 5, 6]
+    projected = next(port for port in result["forwarding"]["ports"] if port["number"] == 6)
+    assert projected["destination_port_numbers"] == [2, 5]
     update = cast(Mock, device.validate_forwarding_matrix).call_args.args[0]
-    assert update.destination_port_numbers == (2, 5, 6)
+    assert update.number == 6
+    assert update.destination_port_numbers == (2, 5)
+    cast(Mock, device.set_forwarding_matrix).assert_not_called()
+
+
+def test_forwarding_matrix_accepts_port_six_as_an_explicit_destination() -> None:
+    device = _device()
+    current = _forwarding_with_management()
+    cast(Mock, device.get_forwarding).return_value = current
+
+    result = execute(
+        "forwarding_matrix",
+        {"port": 5, "destination_port_numbers": [6]},
+        check_mode=True,
+        device=device,
+    )
+
+    assert result["forwarding"]["ports"][0]["destination_port_numbers"] == [6]
+    update = cast(Mock, device.validate_forwarding_matrix).call_args.args[0]
+    assert update.destination_port_numbers == (6,)
     cast(Mock, device.set_forwarding_matrix).assert_not_called()
 
 
@@ -951,17 +1004,18 @@ def test_forwarding_mirroring_check_mode_projects_source_and_global_target() -> 
     result = execute(
         "forwarding_mirroring",
         {
-            "source_port_number": 5,
+            "source_port_number": 6,
             "mirror_ingress": True,
-            "mirror_target_port": 1,
+            "mirror_target_port": 6,
         },
         check_mode=True,
         device=device,
     )
 
-    assert result["forwarding"]["mirror_target_port"] == 1
-    assert result["forwarding"]["ports"][0]["mirror_ingress"] is True
-    assert result["forwarding"]["ports"][0]["mirror_egress"] is False
+    assert result["forwarding"]["mirror_target_port"] == 6
+    projected = next(port for port in result["forwarding"]["ports"] if port["number"] == 6)
+    assert projected["mirror_ingress"] is True
+    assert projected["mirror_egress"] is False
     cast(Mock, device.validate_forwarding_mirroring).assert_called_once()
     cast(Mock, device.set_forwarding_mirroring).assert_not_called()
 

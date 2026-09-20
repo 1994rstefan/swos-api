@@ -536,23 +536,26 @@ def test_auto_negotiation_preserves_dormant_speed_and_duplex() -> None:
     assert b"dpxc:0x2f" in content
 
 
-def test_link_encoders_reject_management_sfp_port_even_for_constructed_models() -> None:
+def test_link_encoders_manage_port_6() -> None:
     identity = identity_from_system(parse_payload(fixture_payload()))
     assert identity is not None
     data = parse_payload(link_fixture_payload())
 
-    with pytest.raises(InvalidOperationError, match="SFP management port"):
-        encode_port_name_update(
-            data,
-            identity,
-            PortNameUpdate.model_construct(number=6, name="Management"),
-        )
-    with pytest.raises(InvalidOperationError, match="SFP management port"):
-        encode_port_configuration_update(
-            data,
-            identity,
-            PortConfigurationUpdate.model_construct(number=6, flow_control=False),
-        )
+    name_content, name_state = encode_port_name_update(
+        data,
+        identity,
+        PortNameUpdate(number=6, name="Management"),
+    )
+    configuration_content, configuration_state = encode_port_configuration_update(
+        data,
+        identity,
+        PortConfigurationUpdate(number=6, flow_control=False),
+    )
+
+    assert name_state.raw_names[5] == "4d616e6167656d656e74"
+    assert parse_payload(name_content)["nm"][-1] == "4d616e6167656d656e74"
+    assert configuration_state.flow_control_mask == 0x1F
+    assert parse_payload(configuration_content)["fct"] == 0x1F
 
 
 def test_system_configuration_encoder_emits_exact_full_ui_object() -> None:
@@ -674,29 +677,25 @@ def test_system_configuration_forces_querier_off_when_snooping_is_off() -> None:
     assert disabled_desired.igmp_querier == 0
 
 
-def test_system_configuration_encoder_rejects_port_6_mask_changes() -> None:
+def test_system_configuration_encoder_writes_port_6_mask_changes() -> None:
     identity = identity_from_system(parse_payload(fixture_payload()))
     assert identity is not None
     data = parse_payload(fixture_payload())
 
-    with pytest.raises(InvalidOperationError, match="must include port 6"):
-        encode_system_configuration_update(
-            data,
-            identity,
-            SystemConfigurationUpdate(allowed_port_numbers=(1, 2)),
-        )
-    with pytest.raises(InvalidOperationError, match="cannot change port 6"):
-        encode_system_configuration_update(
-            data,
-            identity,
-            SystemConfigurationUpdate(igmp_fast_leave_port_numbers=(6,)),
-        )
-    with pytest.raises(InvalidOperationError, match="cannot change port 6"):
-        encode_system_configuration_update(
-            data,
-            identity,
-            SystemConfigurationUpdate(discovery_protocol_port_numbers=(1,)),
-        )
+    content, desired = encode_system_configuration_update(
+        data,
+        identity,
+        SystemConfigurationUpdate(
+            allowed_port_numbers=(1, 2),
+            igmp_fast_leave_port_numbers=(6,),
+            discovery_protocol_port_numbers=(1,),
+        ),
+    )
+
+    assert desired.allowed_ports_mask == 0x03
+    assert desired.igmp_fast_leave_mask == 0x20
+    assert desired.discovery_protocol_mask == 0x01
+    assert parse_payload(content)["allp"] == 0x03
 
 
 @pytest.mark.parametrize(
@@ -791,39 +790,7 @@ def test_ui_text_decoder_rejects_unpaired_cesu8_surrogates(raw_name: str) -> Non
 def test_adapter_sets_and_verifies_port_name() -> None:
     identity = identity_from_system(parse_payload(fixture_payload()))
     assert identity is not None
-    transport = FakeTransport(
-        (fixture_payload(), link_fixture_payload(), b"", renamed_link_payload("Uplink"))
-    )
-    adapter = CSS106Plugin(transport_factory=lambda connection: transport).create(  # type: ignore[arg-type]
-        identity=identity,
-        connection=DeviceConnection(url="http://192.0.2.1"),
-        policy=FirmwareSafetyPolicy(),
-        support=plugin.support_records()[0],
-    )
-
-    result = adapter.set_port_name(PortNameUpdate(number=1, name="Uplink"))
-
-    assert result.changed
-    assert result.value.name == "Uplink"
-    assert transport.requests == [
-        ("GET", "/sys.b"),
-        ("GET", "/link.b"),
-        ("POST", "/link.b"),
-        ("GET", "/link.b"),
-    ]
-    post = transport.request_details[2]
-    assert post[2] == (
-        b"{en:0x3f,nm:['55706c696e6b','506f727432','506f727433','506f727434',"
-        b"'506f727435','534650'],an:0x3f,spdc:[0x01,0x01,0x01,0x01,0x01,0x00],"
-        b"dpxc:0x3f,fct:0x3f}"
-    )
-    assert post[3] == {"Content-Type": "text/plain"}
-
-
-def test_adapter_sets_and_verifies_port_configuration() -> None:
-    identity = identity_from_system(parse_payload(fixture_payload()))
-    assert identity is not None
-    changed_link = link_fixture_payload().replace(b"fct:0x3f", b"fct:0x2f")
+    changed_link = link_fixture_payload().replace(b"534650", b"4d616e6167656d656e74")
     transport = FakeTransport((fixture_payload(), link_fixture_payload(), b"", changed_link))
     adapter = CSS106Plugin(transport_factory=lambda connection: transport).create(  # type: ignore[arg-type]
         identity=identity,
@@ -832,11 +799,43 @@ def test_adapter_sets_and_verifies_port_configuration() -> None:
         support=plugin.support_records()[0],
     )
 
-    result = adapter.set_port_configuration(PortConfigurationUpdate(number=5, flow_control=False))
+    result = adapter.set_port_name(PortNameUpdate(number=6, name="Management"))
+
+    assert result.changed
+    assert result.value.name == "Management"
+    assert transport.requests == [
+        ("GET", "/sys.b"),
+        ("GET", "/link.b"),
+        ("POST", "/link.b"),
+        ("GET", "/link.b"),
+    ]
+    post = transport.request_details[2]
+    assert post[2] == (
+        b"{en:0x3f,nm:['506f727431','506f727432','506f727433','506f727434',"
+        b"'506f727435','4d616e6167656d656e74'],an:0x3f,"
+        b"spdc:[0x01,0x01,0x01,0x01,0x01,0x00],"
+        b"dpxc:0x3f,fct:0x3f}"
+    )
+    assert post[3] == {"Content-Type": "text/plain"}
+
+
+def test_adapter_sets_and_verifies_port_configuration() -> None:
+    identity = identity_from_system(parse_payload(fixture_payload()))
+    assert identity is not None
+    changed_link = link_fixture_payload().replace(b"fct:0x3f", b"fct:0x1f")
+    transport = FakeTransport((fixture_payload(), link_fixture_payload(), b"", changed_link))
+    adapter = CSS106Plugin(transport_factory=lambda connection: transport).create(  # type: ignore[arg-type]
+        identity=identity,
+        connection=DeviceConnection(url="http://192.0.2.1"),
+        policy=FirmwareSafetyPolicy(),
+        support=plugin.support_records()[0],
+    )
+
+    result = adapter.set_port_configuration(PortConfigurationUpdate(number=6, flow_control=False))
 
     assert result.changed
     assert not result.value.flow_control
-    assert result.value.number == 5
+    assert result.value.number == 6
     assert transport.requests == [
         ("GET", "/sys.b"),
         ("GET", "/link.b"),
@@ -846,7 +845,7 @@ def test_adapter_sets_and_verifies_port_configuration() -> None:
     assert transport.request_details[2][2] == (
         b"{en:0x3f,nm:['506f727431','506f727432','506f727433','506f727434',"
         b"'506f727435','534650'],an:0x3f,spdc:[0x01,0x01,0x01,0x01,0x01,0x00],"
-        b"dpxc:0x3f,fct:0x2f}"
+        b"dpxc:0x3f,fct:0x1f}"
     )
 
 
@@ -899,7 +898,7 @@ def test_adapter_rejects_connectivity_changes_on_active_port(
     assert transport.requests == [("GET", "/sys.b"), ("GET", "/link.b")]
 
 
-def test_adapter_rejects_management_sfp_port_before_post() -> None:
+def test_adapter_rejects_nonexistent_port_before_post() -> None:
     identity = identity_from_system(parse_payload(fixture_payload()))
     assert identity is not None
     transport = FakeTransport((fixture_payload(), link_fixture_payload()))
@@ -910,9 +909,9 @@ def test_adapter_rejects_management_sfp_port_before_post() -> None:
         support=plugin.support_records()[0],
     )
 
-    with pytest.raises(InvalidOperationError, match="SFP management port"):
+    with pytest.raises(InvalidOperationError, match="does not exist"):
         adapter.set_port_configuration(
-            PortConfigurationUpdate.model_construct(number=6, flow_control=False)
+            PortConfigurationUpdate.model_construct(number=7, flow_control=False)
         )
 
     assert transport.requests == [("GET", "/sys.b"), ("GET", "/link.b")]
@@ -971,7 +970,7 @@ def test_adapter_skips_post_when_port_name_is_already_configured() -> None:
     assert transport.requests == [("GET", "/sys.b"), ("GET", "/link.b")]
 
 
-def test_adapter_rejects_management_sfp_name_even_when_it_would_be_a_no_op() -> None:
+def test_adapter_skips_port_6_name_no_op() -> None:
     identity = identity_from_system(parse_payload(fixture_payload()))
     assert identity is not None
     transport = FakeTransport((fixture_payload(), link_fixture_payload()))
@@ -982,9 +981,10 @@ def test_adapter_rejects_management_sfp_name_even_when_it_would_be_a_no_op() -> 
         support=plugin.support_records()[0],
     )
 
-    with pytest.raises(InvalidOperationError, match="SFP management port"):
-        adapter.set_port_name(PortNameUpdate.model_construct(number=6, name="SFP"))
+    result = adapter.set_port_name(PortNameUpdate(number=6, name="SFP"))
 
+    assert not result.changed
+    assert result.value.number == 6
     assert transport.requests == [("GET", "/sys.b"), ("GET", "/link.b")]
 
 
@@ -1512,24 +1512,21 @@ def test_adapter_validates_system_masks_and_authorizes_management_reconnects() -
         support=plugin.support_records()[0],
     )
 
-    with pytest.raises(InvalidOperationError, match="must include port 6"):
-        adapter.validate_system_configuration(
-            SystemConfigurationUpdate(allowed_port_numbers=(1, 2)), current=current
-        )
+    adapter.validate_system_configuration(
+        SystemConfigurationUpdate(allowed_port_numbers=(1, 2)), current=current
+    )
     assert current.management is not None
     unsafe_current = current.model_copy(
         update={
             "management": current.management.model_copy(update={"allowed_port_numbers": (1, 2)})
         }
     )
-    with pytest.raises(InvalidOperationError, match="must include port 6"):
-        adapter.validate_system_configuration(
-            SystemConfigurationUpdate(name="Core Switch"), current=unsafe_current
-        )
-    with pytest.raises(InvalidOperationError, match="cannot change port 6"):
-        adapter.validate_system_configuration(
-            SystemConfigurationUpdate(igmp_fast_leave_port_numbers=(6,)), current=current
-        )
+    adapter.validate_system_configuration(
+        SystemConfigurationUpdate(name="Core Switch"), current=unsafe_current
+    )
+    adapter.validate_system_configuration(
+        SystemConfigurationUpdate(igmp_fast_leave_port_numbers=(6,)), current=current
+    )
     adapter.validate_system_configuration(
         SystemConfigurationUpdate(allowed_vlan_id=10), current=current
     )
@@ -2282,7 +2279,7 @@ def test_adapter_normalizes_forwarding_policy() -> None:
         forwarding_from_payload(data, identity)
 
 
-def test_forwarding_policy_encoder_posts_complete_group_and_preserves_port_6() -> None:
+def test_forwarding_policy_encoder_posts_complete_group_for_port_6() -> None:
     identity = identity_from_system(parse_payload(fixture_payload()))
     assert identity is not None
 
@@ -2290,7 +2287,7 @@ def test_forwarding_policy_encoder_posts_complete_group_and_preserves_port_6() -
         parse_payload(forwarding_fixture_payload()),
         identity,
         ForwardingPortPolicyUpdate(
-            number=5,
+            number=6,
             lock=True,
             lock_on_first=True,
             egress_rate_limit_bps=1_000_000,
@@ -2299,15 +2296,15 @@ def test_forwarding_policy_encoder_posts_complete_group_and_preserves_port_6() -
 
     assert content == (
         b"{fp1:0x3e,fp2:0x3d,fp3:0x3b,fp4:0x37,fp5:0x2f,fp6:0x1f,"
-        b"lck:0x10,lckf:0x10,imr:0x00,omr:0x00,mrto:0x01,"
-        b"or:[0x00000000,0x00000000,0x00000000,0x00000000,0x000f4240,0x00000000]}"
+        b"lck:0x20,lckf:0x20,imr:0x00,omr:0x00,mrto:0x01,"
+        b"or:[0x00000000,0x00000000,0x00000000,0x00000000,0x00000000,0x000f4240]}"
     )
     assert desired.destination_masks[5] == 0x1F
     assert desired.destination_masks[4] & 0x20
-    assert desired.egress_rates[5] == 0
+    assert desired.egress_rates[5] == 1_000_000
 
 
-def test_forwarding_encoders_guard_every_port_6_relationship() -> None:
+def test_forwarding_encoders_manage_every_port_6_relationship() -> None:
     identity = identity_from_system(parse_payload(fixture_payload()))
     assert identity is not None
     data = parse_payload(forwarding_fixture_payload())
@@ -2321,46 +2318,45 @@ def test_forwarding_encoders_guard_every_port_6_relationship() -> None:
     assert b"fp6:0x1f" in content
     assert desired.destination_masks[5] == 0x1F
 
-    with pytest.raises(InvalidOperationError, match="relationship involving port 6"):
-        encode_forwarding_matrix_update(
-            data,
-            identity,
-            ForwardingMatrixUpdate(number=5, destination_port_numbers=(1, 2, 3, 4)),
-        )
-    with pytest.raises(InvalidOperationError, match="management port"):
-        encode_forwarding_matrix_update(
-            data,
-            identity,
-            ForwardingMatrixUpdate.model_construct(
-                number=6, destination_port_numbers=(1, 2, 3, 4, 5)
-            ),
-        )
-    with pytest.raises(InvalidOperationError, match="management port"):
-        encode_forwarding_mirroring_update(
-            data,
-            identity,
-            ForwardingMirroringUpdate.model_construct(
-                source_port_number=6,
-                mirror_ingress=True,
-                mirror_egress=None,
-                mirror_target_port=None,
-            ),
-        )
-    with pytest.raises(InvalidOperationError, match="management port"):
-        encode_forwarding_mirroring_update(
-            data,
-            identity,
-            ForwardingMirroringUpdate(source_port_number=5, mirror_target_port=6),
-        )
+    without_port_6, desired_without_port_6 = encode_forwarding_matrix_update(
+        data,
+        identity,
+        ForwardingMatrixUpdate(number=5, destination_port_numbers=(1, 2, 3, 4)),
+    )
+    source_port_6, source_desired = encode_forwarding_matrix_update(
+        data,
+        identity,
+        ForwardingMatrixUpdate(number=6, destination_port_numbers=(1, 2, 3, 4, 5)),
+    )
+    mirror_source, source_mirror_desired = encode_forwarding_mirroring_update(
+        data,
+        identity,
+        ForwardingMirroringUpdate(source_port_number=6, mirror_ingress=True),
+    )
+    mirror_target, target_mirror_desired = encode_forwarding_mirroring_update(
+        data,
+        identity,
+        ForwardingMirroringUpdate(source_port_number=5, mirror_target_port=6),
+    )
+
+    assert parse_payload(without_port_6)["fp5"] == 0x0F
+    assert desired_without_port_6.destination_masks[4] == 0x0F
+    assert parse_payload(source_port_6)["fp6"] == 0x1F
+    assert source_desired.destination_masks[5] == 0x1F
+    assert parse_payload(mirror_source)["imr"] == 0x20
+    assert source_mirror_desired.mirror_ingress_mask == 0x20
+    assert parse_payload(mirror_target)["mrto"] == 0x20
+    assert target_mirror_desired.mirror_target_mask == 0x20
 
     port_6_mirror = parse_payload(forwarding_fixture_payload())
     port_6_mirror["imr"] = 0x20
-    with pytest.raises(InvalidOperationError, match="absent from mirroring"):
-        encode_forwarding_port_policy_update(
-            port_6_mirror,
-            identity,
-            ForwardingPortPolicyUpdate(number=5, lock=True),
-        )
+    mirrored_content, mirrored_desired = encode_forwarding_port_policy_update(
+        port_6_mirror,
+        identity,
+        ForwardingPortPolicyUpdate(number=5, lock=True),
+    )
+    assert parse_payload(mirrored_content)["imr"] == 0x20
+    assert mirrored_desired.lock_mask == 0x10
 
 
 def test_adapter_sets_forwarding_policy_with_stale_noop_and_readback_guards() -> None:
@@ -2529,7 +2525,7 @@ def test_adapter_normalizes_acl_rules_and_drop_action() -> None:
         acl_rules_from_payload([{}] * (MAX_ACL_RULES + 1), identity)
 
 
-def test_acl_encoder_emits_exact_ordered_table_and_guards_management_ingress() -> None:
+def test_acl_encoder_emits_exact_ordered_table_and_supports_port_6_ingress() -> None:
     identity = identity_from_system(parse_payload(fixture_payload()))
     assert identity is not None
     rules = acl_rules_from_payload(parse_table_payload(acl_fixture_payload()), identity)
@@ -2558,8 +2554,10 @@ def test_acl_encoder_emits_exact_ordered_table_and_guards_management_ingress() -
     assert acl_rules_from_payload(
         parse_table_payload(encode_acl_rules((zero_rule,), identity)), identity
     ) == (zero_rule,)
-    with pytest.raises(InvalidOperationError, match="management port 6 ingress"):
-        encode_acl_rules(rules, identity)
+    encoded_rules = encode_acl_rules(rules, identity)
+    assert acl_rules_from_payload(parse_table_payload(encoded_rules), identity) == rules
+    assert isinstance(parse_table_payload(encoded_rules)[1], dict)
+    assert parse_table_payload(encoded_rules)[1]["frm"] & 0x20
     with pytest.raises(InvalidOperationError, match="consecutive"):
         encode_acl_rules((rules[0].model_copy(update={"number": 2}),), identity)
     with pytest.raises(InvalidOperationError, match=f"cannot exceed {MAX_ACL_RULES}"):
@@ -2598,7 +2596,7 @@ def test_adapter_replaces_and_verifies_complete_acl_table() -> None:
     assert transport.request_details[2][3] == {"Content-Type": "text/plain"}
 
 
-def test_adapter_skips_acl_post_for_no_op_and_validates_before_transport() -> None:
+def test_adapter_skips_acl_post_for_no_op_and_validates_port_6_ingress() -> None:
     identity = identity_from_system(parse_payload(fixture_payload()))
     assert identity is not None
     rules = acl_rules_from_payload(parse_table_payload(acl_fixture_payload()), identity)
@@ -2616,8 +2614,7 @@ def test_adapter_skips_acl_post_for_no_op_and_validates_before_transport() -> No
 
     assert not result.changed
     assert transport.requests == [("GET", "/sys.b"), ("GET", "/acl.b")]
-    with pytest.raises(InvalidOperationError, match="management port 6 ingress"):
-        adapter.replace_acl_rules(rules, expected_current=desired)
+    adapter.validate_acl_rules(rules)
     assert transport.requests == [("GET", "/sys.b"), ("GET", "/acl.b")]
 
 
@@ -2695,8 +2692,10 @@ def test_static_host_encoder_emits_exact_ordered_table_and_validates_rows() -> N
     )
     with pytest.raises(InvalidOperationError, match="cannot be dynamic"):
         encode_static_hosts((dynamic,), identity)
-    with pytest.raises(InvalidOperationError, match="between 1 and 5"):
-        encode_static_hosts((hosts[0].model_copy(update={"port_numbers": (6,)}),), identity)
+    port_6_host = hosts[0].model_copy(update={"port_numbers": (6,)})
+    port_6_rows = parse_table_payload(encode_static_hosts((port_6_host,), identity))
+    assert isinstance(port_6_rows[0], dict)
+    assert port_6_rows[0]["prt"] == 0x20
     with pytest.raises(InvalidOperationError, match=f"cannot exceed {MAX_STATIC_HOSTS}"):
         encode_static_hosts(tuple(hosts[0] for _ in range(MAX_STATIC_HOSTS + 1)), identity)
     with pytest.raises(InvalidOperationError, match="is invalid"):
@@ -2857,17 +2856,17 @@ def test_adapter_normalizes_rstp_state() -> None:
     assert transport.requests == [("GET", "/sys.b"), ("GET", "/rstp.b")]
 
 
-def test_rstp_encoders_emit_complete_groups_and_preserve_port_6() -> None:
+def test_rstp_encoders_emit_complete_groups_and_manage_port_6() -> None:
     identity = identity_from_system(parse_payload(fixture_payload()))
     assert identity is not None
 
     content, desired = encode_rstp_port_enable_update(
         parse_payload(rstp_fixture_payload()),
         identity,
-        RstpPortEnableUpdate(number=5, enabled=False),
+        RstpPortEnableUpdate(number=6, enabled=False),
     )
-    assert content == b"{ena:0x2f}"
-    assert desired.enabled_mask & 0x20
+    assert content == b"{ena:0x1f}"
+    assert not desired.enabled_mask & 0x20
 
     bridge_content, bridge_desired = encode_rstp_bridge_update(
         parse_payload(rstp_system_fixture_payload()),
@@ -2879,13 +2878,6 @@ def test_rstp_encoders_emit_complete_groups_and_preserve_port_6() -> None:
     )
     assert bridge_content == b"{prio:0x9000,cost:0x01,frmc:0x01}"
     assert bridge_desired.bridge_priority == 0x9000
-
-    with pytest.raises(InvalidOperationError, match="management port"):
-        encode_rstp_port_enable_update(
-            parse_payload(rstp_fixture_payload()),
-            identity,
-            RstpPortEnableUpdate.model_construct(number=6, enabled=False),
-        )
 
 
 def test_adapter_rejects_rstp_changes_disabled_by_fresh_reserved_multicast_state() -> None:
@@ -3403,21 +3395,33 @@ def test_adapter_dry_run_validation_uses_normalized_state_without_transport() ->
         parse_payload(forwarding_fixture_payload()), identity
     )
     hosts = static_hosts_from_payload(parse_table_payload(static_host_fixture_payload()), identity)
+    rules = acl_rules_from_payload(parse_table_payload(acl_fixture_payload()), identity)
+    vlans = vlans_from_payload(parse_table_payload(vlan_fixture_payload()), identity)
 
     adapter.validate_device_name(DeviceNameUpdate(name="Core Switch"))
-    adapter.validate_port_name(PortNameUpdate(number=1, name="Uplink"))
+    adapter.validate_port_name(PortNameUpdate(number=6, name="Uplink"))
     adapter.validate_port_configuration(
-        PortConfigurationUpdate(number=1, flow_control=False), current=ports[0]
+        PortConfigurationUpdate(number=6, flow_control=False), current=ports[5]
     )
     adapter.validate_snmp_metadata(SnmpMetadataUpdate(contact="Ops", location="Rack 1"))
-    adapter.validate_rstp_port_enabled(RstpPortEnableUpdate(number=1, enabled=False), current=rstp)
+    adapter.validate_rstp_port_enabled(RstpPortEnableUpdate(number=6, enabled=False), current=rstp)
     adapter.validate_forwarding_port_policy(
-        ForwardingPortPolicyUpdate(number=1, lock=True), current=forwarding
+        ForwardingPortPolicyUpdate(number=6, lock=True), current=forwarding
+    )
+    adapter.validate_forwarding_matrix(
+        ForwardingMatrixUpdate(number=6, destination_port_numbers=(1, 2, 3, 4, 5)),
+        current=forwarding,
+    )
+    adapter.validate_forwarding_mirroring(
+        ForwardingMirroringUpdate(source_port_number=6, mirror_target_port=6),
+        current=forwarding,
     )
     adapter.validate_static_hosts(hosts)
+    adapter.validate_acl_rules(rules)
     adapter.validate_port_vlan_policy(
-        PortVlanPolicyUpdate(number=1, force_vlan_id=False), current=port_vlans
+        PortVlanPolicyUpdate(number=6, force_vlan_id=False), current=port_vlans
     )
+    adapter.validate_vlans(vlans, current=vlans)
 
     assert transport.requests == []
 
@@ -3511,7 +3515,7 @@ def test_port_vlan_parser_handles_all_supported_modes() -> None:
     assert [port.force_vlan_id for port in ports] == [True, False, True, False, False, True]
 
 
-def test_port_vlan_encoder_posts_complete_group_and_preserves_port_6() -> None:
+def test_port_vlan_encoder_posts_complete_group_for_port_6() -> None:
     identity = identity_from_system(parse_payload(fixture_payload()))
     assert identity is not None
     before_data = parse_payload(forwarding_fixture_payload())
@@ -3521,7 +3525,7 @@ def test_port_vlan_encoder_posts_complete_group_and_preserves_port_6() -> None:
         before_data,
         identity,
         PortVlanPolicyUpdate(
-            number=5,
+            number=6,
             mode="strict",
             receive="untagged_only",
             default_vlan_id=4094,
@@ -3531,31 +3535,28 @@ def test_port_vlan_encoder_posts_complete_group_and_preserves_port_6() -> None:
     )
 
     assert content == (
-        b"{vlan:[0x01,0x01,0x01,0x01,0x03,0x01],"
-        b"vlni:[0x00,0x00,0x00,0x00,0x02,0x00],"
-        b"dvid:[0x0001,0x0001,0x0001,0x0001,0x0ffe,0x0001],"
-        b"fvid:0x10,vlnh:[0x00,0x00,0x00,0x00,0x01,0x00]}"
+        b"{vlan:[0x01,0x01,0x01,0x01,0x01,0x03],"
+        b"vlni:[0x00,0x00,0x00,0x00,0x00,0x02],"
+        b"dvid:[0x0001,0x0001,0x0001,0x0001,0x0001,0x0ffe],"
+        b"fvid:0x20,vlnh:[0x00,0x00,0x00,0x00,0x00,0x01]}"
     )
-    assert desired.modes[4] == 3
-    assert desired.receive_modes[4] == 2
-    assert desired.default_vlan_ids[4] == 4094
-    assert desired.egress_modes[4] == 1
-    assert desired.force_vlan_id_mask == 0x10
-    assert desired.modes[5] == before_state.modes[5]
-    assert desired.receive_modes[5] == before_state.receive_modes[5]
-    assert desired.default_vlan_ids[5] == before_state.default_vlan_ids[5]
-    assert desired.egress_modes[5] == before_state.egress_modes[5]
+    assert desired.modes[5] == 3
+    assert desired.receive_modes[5] == 2
+    assert desired.default_vlan_ids[5] == 4094
+    assert desired.egress_modes[5] == 1
+    assert desired.force_vlan_id_mask == 0x20
+    assert desired.modes[:5] == before_state.modes[:5]
 
 
-def test_port_vlan_encoder_rejects_management_port_even_for_constructed_model() -> None:
+def test_port_vlan_encoder_rejects_nonexistent_port_even_for_constructed_model() -> None:
     identity = identity_from_system(parse_payload(fixture_payload()))
     assert identity is not None
 
-    with pytest.raises(InvalidOperationError, match="SFP management port"):
+    with pytest.raises(InvalidOperationError, match="does not exist"):
         encode_port_vlan_policy_update(
             parse_payload(forwarding_fixture_payload()),
             identity,
-            PortVlanPolicyUpdate.model_construct(number=6, force_vlan_id=True),
+            PortVlanPolicyUpdate.model_construct(number=7, force_vlan_id=True),
         )
 
 
@@ -3709,7 +3710,7 @@ def test_vlan_decoders_reject_invalid_values() -> None:
         vlans_from_payload([{}] * (MAX_VLAN_ENTRIES + 1), identity)
 
 
-def test_vlan_table_encoder_posts_complete_rows_and_preserves_port_6() -> None:
+def test_vlan_table_encoder_posts_complete_rows_and_manages_port_6() -> None:
     identity = identity_from_system(parse_payload(fixture_payload()))
     assert identity is not None
     before = vlans_from_payload(parse_table_payload(vlan_fixture_payload()), identity)
@@ -3719,7 +3720,8 @@ def test_vlan_table_encoder_posts_complete_rows_and_preserves_port_6() -> None:
                 "independent_learning": True,
                 "ports": (
                     before[0].ports[0].model_copy(update={"mode": VlanMembershipMode.PRESERVE}),
-                    *before[0].ports[1:],
+                    *before[0].ports[1:5],
+                    before[0].ports[5].model_copy(update={"mode": VlanMembershipMode.NOT_MEMBER}),
                 ),
             }
         ),
@@ -3732,14 +3734,8 @@ def test_vlan_table_encoder_posts_complete_rows_and_preserves_port_6() -> None:
         b"[{vid:0x0014,ivl:0x01,igmp:0x00,"
         b"prt:[0x00,0x03,0x01,0x01,0x03,0x02]},"
         b"{vid:0x000a,ivl:0x01,igmp:0x01,"
-        b"prt:[0x00,0x01,0x03,0x03,0x03,0x02]}]"
+        b"prt:[0x00,0x01,0x03,0x03,0x03,0x03]}]"
     )
-
-    changed_port_6 = list(desired[0].ports)
-    changed_port_6[5] = changed_port_6[5].model_copy(update={"mode": VlanMembershipMode.NOT_MEMBER})
-    unsafe = (desired[0].model_copy(update={"ports": tuple(changed_port_6)}), desired[1])
-    with pytest.raises(InvalidOperationError, match="management port 6 membership"):
-        encode_vlans(unsafe, before, identity)
 
     added = VlanInfo(
         vlan_id=30,
@@ -3753,10 +3749,13 @@ def test_vlan_table_encoder_posts_complete_rows_and_preserves_port_6() -> None:
             for number in range(1, 7)
         ),
     )
-    with pytest.raises(InvalidOperationError, match="management port 6 membership"):
-        encode_vlans((*desired, added), before, identity)
-    with pytest.raises(InvalidOperationError, match="management port 6 membership"):
-        encode_vlans((before[1],), before, identity)
+    added_content = encode_vlans((*desired, added), before, identity)
+    added_rows = parse_table_payload(added_content)
+    assert isinstance(added_rows[2], dict)
+    assert added_rows[2]["prt"][-1] == 1
+
+    removed_content = encode_vlans((before[1],), before, identity)
+    assert len(parse_table_payload(removed_content)) == 1
 
     appended = added.model_copy(
         update={

@@ -26,7 +26,7 @@ are hardware-validated; populated decoding is covered by UI-derived sanitized
 fixtures. See the repository's `docs/css106-2.19-read-coverage.md` for the exact
 field-level matrix and remaining validation limits.
 
-Guarded device-name, port-name, Ethernet port-configuration, and complete SNMP
+Guarded device-name, port-name, switch-port configuration, and complete SNMP
 configuration writes are supported on the exact RB260GS firmware/build listed
 above. The adapter revalidates device identity, reads current state, skips no-op
 changes, sends one `text/plain` POST, and verifies the full relevant writable
@@ -34,9 +34,11 @@ state through a fresh read. Device and port names are limited to 16 printable
 Unicode UTF-16 code units; SNMP text is limited to 64. Writes reject controls,
 NUL, and unpaired surrogates; supplementary characters use the UI's CESU-8 wire
 representation. Reads truncate bytes at NUL, combine valid CESU-8 surrogate
-pairs, and reject unpaired surrogates or controls before the terminator. Port writes are
-restricted to ports 1-5 and never modify the port-6 SFP management path. Active
-ports cannot be disabled or have negotiation changed. Auto negotiation preserves
+pairs, and reject unpaired surrogates or controls before the terminator. Port writes
+manage all six hardware ports. Port 6 remains physically distinct as the SFP port;
+the firmware UI hides its forced speed and duplex controls, while the wire model and
+public update interfaces remain port-neutral. Active ports cannot be disabled or
+have negotiation changed. Auto negotiation preserves
 the dormant forced speed/duplex fields; forced mode supports 10/100 Mbps and
 full/half duplex. The complete `/link.b` body contains only `en`, `nm`, `an`,
 `spdc`, `dpxc`, and `fct`, preserving every unrelated value. Device-name writes
@@ -67,8 +69,8 @@ Guarded complete `/sys.b` configuration writes post exactly `iptp`, `sip`,
 `igve`, and `pdsc` in UI order. Read-only and unrelated fields are excluded.
 The adapter requires a complete normalized `SystemInfo` baseline, rejects stale
 state, preserves every omitted field, skips no-ops, and attempts complete-object
-verification through selected-URL readback. All three port masks preserve bit 5;
-management allowed ports must include port 6.
+verification through selected-URL readback. Management-allowed, IGMP fast-leave,
+and discovery masks independently support every port from 1 through 6.
 
 Admin-MAC override, management VLAN, address-mode, and active static-IP changes
 use a guarded reconnect workflow. Static target URLs are derived by replacing
@@ -113,18 +115,17 @@ RSTP posts the complete `ena` group. Per-port enable and bridge priority/cost
 changes are rejected while the freshly read effective `frmc` value is enabled;
 changing `frmc` itself remains available. Forwarding posts `fp1` through `fp6`,
 `lck`, `lckf`, `imr`, `omr`, `mrto`, and `or`, preserving every omitted value
-and verifying that complete group after the write. Port 6's RSTP bit, `fp6`, and
-every destination relationship involving port 6 cannot change. Port 6 is
-rejected as a mirror source or target.
+and verifying that complete group after the write. Per-port RSTP, forwarding policy,
+all six matrix rows and destination bits, and every mirroring source or target are
+writable for ports 1 through 6.
 
-Guarded per-port VLAN policy writes are advertised for ports 1-5. They post the
+Guarded per-port VLAN policy writes are advertised for ports 1-6. They post the
 complete ordered `/fwd.b` VLAN group `vlan`, `vlni`, `dvid`, `fvid`, `vlnh`
-after exact identity and expected-baseline checks, preserve every port-6 value,
+after exact identity and expected-baseline checks, preserve every omitted value,
 skip no-ops, and verify the complete group through readback.
 
 Complete `/vlan.b` replacement validates and posts ordered `vid`, `ivl`, `igmp`,
-`prt` rows. Every desired table must preserve management port 6's effective
-membership for every VLAN ID versus the mandatory expected baseline. The
+`prt` rows, including independently writable membership for all six ports. The
 adapter rejects stale plans and verifies the complete table after POST. The
 `vlan_table_write` capability is advertised for the exact RB260GS profile.
 Each normalized row retains its raw table position for baseline equality and
@@ -141,16 +142,16 @@ Complete static-host table replacement is also guarded on that exact device
 identity. It validates row limits and the complete desired table before
 transport, requires the fresh table to match the caller's expected baseline,
 skips exact no-ops, sends one `text/plain` POST, and verifies every row through
-a fresh read. `/host.b` rows are ordered `prt`, `adr`, `vid`, `drp`, `mir`; only
-static entries targeting ports 1-5 are
-accepted, with the table bounded by the 2048-entry forwarding database.
+a fresh read. `/host.b` rows are ordered `prt`, `adr`, `vid`, `drp`, `mir`; static
+entries can target any combination of ports 1-6, with the table bounded by the
+2048-entry forwarding database.
 
 ACL replacement is implemented with the same baseline, serialization, and
 readback guards. `/acl.b` rows preserve the firmware's complete 26-field order
-and 32-rule limit. Rules are numbered consecutively and any rule whose ingress
-includes management port 6 is rejected. Blank source/destination MAC matches
-omit `smac`/`dmac`, matching the UI serializer. Redirecting traffic to port 6 remains
-representable. The exact RB260GS profile advertises `acl_write`.
+and 32-rule limit. Rules are numbered consecutively, and ingress and redirect
+masks both support ports 1-6. Blank source/destination MAC matches omit
+`smac`/`dmac`, matching the UI serializer. The exact RB260GS profile advertises
+`acl_write`.
 
 The separately gated hardware tests exercise conservative representative paths,
 not every fixture-backed field combination: an action-free ACL rule on down port
@@ -158,7 +159,7 @@ not every fixture-backed field combination: an action-free ACL rule on down port
 field in an independent cycle while Ethernet ports 1-5 are down and the active
 management path is port 6; one matrix destination removal; and ingress/egress
 mirroring from down port 5 to down port 4 in separate cycles. Fixture tests
-continue to cover full serialization combinations and all port-6 invariants.
+cover full serialization combinations and positive management of all six ports.
 
 SwOS does not expose a revision token or compare-and-swap operation. Table
 writes detect changes between the CLI read and the adapter's fresh read, but

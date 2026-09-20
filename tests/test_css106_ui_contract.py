@@ -59,6 +59,8 @@ from swos_device_css106.protocol import (
     SystemConfigurationWriteState,
     acl_rules_from_payload,
     encode_acl_rules,
+    encode_forwarding_matrix_update,
+    encode_forwarding_mirroring_update,
     encode_forwarding_port_policy_update,
     encode_password_update,
     encode_port_configuration_update,
@@ -630,7 +632,7 @@ def test_documented_string_enum_spellings_remain_supported() -> None:
     assert PortVlanPolicyUpdate(number=1, mode="strict").mode is VlanMode.STRICT
 
 
-def test_every_port_scoped_encoder_enforces_documented_port_6_safety() -> None:
+def test_every_port_scoped_encoder_manages_port_6() -> None:
     link_data: dict[str, Any] = {
         "en": 0,
         "nm": [""] * 6,
@@ -639,16 +641,16 @@ def test_every_port_scoped_encoder_enforces_documented_port_6_safety() -> None:
         "dpxc": 0,
         "fct": 0,
     }
-    with pytest.raises(InvalidOperationError, match="Port 6"):
-        encode_port_name_update(link_data, IDENTITY, PortNameUpdate(number=6, name="sfp"))
-    with pytest.raises(InvalidOperationError, match="Port 6"):
-        encode_port_configuration_update(
-            link_data, IDENTITY, PortConfigurationUpdate(number=6, flow_control=True)
-        )
-    with pytest.raises(InvalidOperationError, match="Port 6"):
-        encode_rstp_port_enable_update(
-            {"ena": 0}, IDENTITY, RstpPortEnableUpdate(number=6, enabled=True)
-        )
+    named, _ = encode_port_name_update(link_data, IDENTITY, PortNameUpdate(number=6, name="sfp"))
+    configured, _ = encode_port_configuration_update(
+        link_data, IDENTITY, PortConfigurationUpdate(number=6, flow_control=True)
+    )
+    rstp, _ = encode_rstp_port_enable_update(
+        {"ena": 0}, IDENTITY, RstpPortEnableUpdate(number=6, enabled=True)
+    )
+    assert parse_payload(named)["nm"] == ["", "", "", "", "", "736670"]
+    assert parse_payload(configured)["fct"] == 0x20
+    assert parse_payload(rstp)["ena"] == 0x20
 
     forwarding_data: dict[str, Any] = {
         **{f"fp{number}": 0 for number in range(1, 7)},
@@ -659,11 +661,30 @@ def test_every_port_scoped_encoder_enforces_documented_port_6_safety() -> None:
         "mrto": 0,
         "or": [0] * 6,
     }
-    with pytest.raises(InvalidOperationError, match="Port 6"):
-        encode_forwarding_port_policy_update(
-            forwarding_data, IDENTITY, ForwardingPortPolicyUpdate(number=6, lock=True)
-        )
-    with pytest.raises(InvalidOperationError, match="between 1 and 5"):
+    policy, _ = encode_forwarding_port_policy_update(
+        forwarding_data, IDENTITY, ForwardingPortPolicyUpdate(number=6, lock=True)
+    )
+    matrix, _ = encode_forwarding_matrix_update(
+        forwarding_data,
+        IDENTITY,
+        ForwardingMatrixUpdate(number=6, destination_port_numbers=(1, 2, 3, 4, 5)),
+    )
+    source_mirror, _ = encode_forwarding_mirroring_update(
+        forwarding_data,
+        IDENTITY,
+        ForwardingMirroringUpdate(source_port_number=6, mirror_ingress=True),
+    )
+    target_mirror, _ = encode_forwarding_mirroring_update(
+        forwarding_data,
+        IDENTITY,
+        ForwardingMirroringUpdate(source_port_number=1, mirror_target_port=6),
+    )
+    assert parse_payload(policy)["lck"] == 0x20
+    assert parse_payload(matrix)["fp6"] == 0x1F
+    assert parse_payload(source_mirror)["imr"] == 0x20
+    assert parse_payload(target_mirror)["mrto"] == 0x20
+
+    hosts = parse_table_payload(
         encode_static_hosts(
             (
                 HostEntry(
@@ -675,11 +696,28 @@ def test_every_port_scoped_encoder_enforces_documented_port_6_safety() -> None:
             ),
             IDENTITY,
         )
-    with pytest.raises(InvalidOperationError, match="port 6 ingress"):
-        encode_acl_rules((_acl_rule(ingress_port_numbers=(6,)),), IDENTITY)
+    )
+    acl = parse_table_payload(encode_acl_rules((_acl_rule(ingress_port_numbers=(6,)),), IDENTITY))
+    assert isinstance(hosts[0], dict) and hosts[0]["prt"] == 0x20
+    assert isinstance(acl[0], dict) and acl[0]["frm"] == 0x20
+
+    port_vlan, _ = encode_port_vlan_policy_update(
+        {
+            "vlan": [0] * 6,
+            "vlni": [0] * 6,
+            "dvid": [1] * 6,
+            "fvid": 0,
+            "vlnh": [0] * 6,
+        },
+        IDENTITY,
+        PortVlanPolicyUpdate(number=6, mode=VlanMode.STRICT, force_vlan_id=True),
+    )
+    parsed_port_vlan = parse_payload(port_vlan)
+    assert parsed_port_vlan["vlan"] == [0, 0, 0, 0, 0, 3]
+    assert parsed_port_vlan["fvid"] == 0x20
 
 
-def test_port_6_mask_and_vlan_membership_invariants() -> None:
+def test_port_6_system_masks_and_vlan_membership_are_writable() -> None:
     system_data: dict[str, Any] = {
         "iptp": 0,
         "sip": 0,
@@ -696,20 +734,25 @@ def test_port_6_mask_and_vlan_membership_invariants() -> None:
         "igve": 0,
         "pdsc": 0,
     }
-    with pytest.raises(InvalidOperationError, match="must include port 6"):
-        encode_system_configuration_update(
-            system_data,
-            IDENTITY,
-            SystemConfigurationUpdate(allowed_port_numbers=(1,)),
-        )
-    with pytest.raises(InvalidOperationError, match="port 6 mask state"):
-        encode_system_configuration_update(
-            system_data,
-            IDENTITY,
-            SystemConfigurationUpdate(igmp_fast_leave_port_numbers=(6,)),
-        )
-    with pytest.raises(InvalidOperationError, match="port 6 membership"):
+    system, _ = encode_system_configuration_update(
+        system_data,
+        IDENTITY,
+        SystemConfigurationUpdate(
+            allowed_port_numbers=(1,),
+            igmp_fast_leave_port_numbers=(6,),
+            discovery_protocol_port_numbers=(1,),
+        ),
+    )
+    parsed_system = parse_payload(system)
+    assert parsed_system["allp"] == 0x01
+    assert parsed_system["igfl"] == 0x20
+    assert parsed_system["pdsc"] == 0x01
+
+    vlan = parse_table_payload(
         encode_vlans((_vlan(1, port_6=VlanMembershipMode.PRESERVE),), (), IDENTITY)
+    )
+    assert isinstance(vlan[0], dict)
+    assert vlan[0]["prt"] == [3, 3, 3, 3, 3, 0]
 
 
 @pytest.mark.parametrize("vlan_id", [0, 4096])

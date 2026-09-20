@@ -15,7 +15,7 @@ options:
     description: Ethernet mirror source port.
     type: int
     required: true
-    choices: [1, 2, 3, 4, 5]
+    choices: [1, 2, 3, 4, 5, 6]
   mirror_ingress:
     description: Enable ingress mirroring for the source.
     type: bool
@@ -64,7 +64,7 @@ def main() -> None:
             "source_port_number": {
                 "type": "int",
                 "required": True,
-                "choices": [1, 2, 3, 4, 5],
+                "choices": [1, 2, 3, 4, 5, 6],
             },
             "mirror_ingress": {"type": "bool"},
             "mirror_egress": {"type": "bool"},

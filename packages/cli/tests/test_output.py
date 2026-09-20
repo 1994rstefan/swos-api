@@ -169,6 +169,19 @@ class FakeDevice:
                 configured_full_duplex=False,
                 flow_control=False,
             ),
+            *(
+                PortInfo(
+                    number=number,
+                    name=f"Port{number}",
+                    enabled=True,
+                    link_up=False,
+                    auto_negotiation=True,
+                    configured_speed_bps=100_000_000,
+                    configured_full_duplex=True,
+                    flow_control=False,
+                )
+                for number in range(3, 7)
+            ),
         )
 
     def get_port_statistics(self) -> tuple[PortStatistics, ...]:
@@ -236,6 +249,20 @@ class FakeDevice:
                     port_type="edge",
                     state="forwarding",
                 ),
+                *(
+                    RstpPortInfo(
+                        number=number,
+                        enabled=True,
+                        protocol="rstp",
+                        role="designated",
+                        root_path_cost=0,
+                        point_to_point=True,
+                        edge=True,
+                        port_type="edge",
+                        state="forwarding",
+                    )
+                    for number in range(2, 7)
+                ),
             ),
         )
 
@@ -277,6 +304,17 @@ class FakeDevice:
                     lock_on_first=False,
                     mirror_ingress=False,
                     mirror_egress=False,
+                ),
+                *(
+                    PortForwardingInfo(
+                        number=number,
+                        destination_port_numbers=(1, 6),
+                        lock=False,
+                        lock_on_first=False,
+                        mirror_ingress=False,
+                        mirror_egress=False,
+                    )
+                    for number in range(3, 6)
                 ),
                 PortForwardingInfo(
                     number=6,
@@ -330,6 +368,17 @@ class FakeDevice:
                 force_vlan_id=True,
                 egress="preserve",
             ),
+            *(
+                PortVlanInfo(
+                    number=number,
+                    mode="strict",
+                    receive="any",
+                    default_vlan_id=10,
+                    force_vlan_id=False,
+                    egress="preserve",
+                )
+                for number in range(2, 7)
+            ),
         )
 
     def get_vlans(self) -> tuple[VlanInfo, ...]:
@@ -350,7 +399,7 @@ class FakeDevice:
         )
 
     def set_port_name(self, update: PortNameUpdate) -> OperationResult[PortInfo]:
-        port = self.get_ports()[0].model_copy(update={"number": update.number, "name": update.name})
+        port = self.get_ports()[update.number - 1].model_copy(update={"name": update.name})
         return OperationResult[PortInfo](changed=update.name != "LongPortName1234", value=port)
 
     def set_port_configuration(self, update: PortConfigurationUpdate) -> OperationResult[PortInfo]:
@@ -1039,8 +1088,6 @@ def test_system_configure_uses_explicit_options_and_full_baseline(monkeypatch) -
             "24",
             "--allow-port",
             "1",
-            "--allow-port",
-            "6",
             "--allow-vlan",
             "10",
             "--independent-vlan-lookup",
@@ -1050,13 +1097,13 @@ def test_system_configure_uses_explicit_options_and_full_baseline(monkeypatch) -
             "--igmp-querier",
             "off",
             "--igmp-fast-leave-port",
-            "2",
+            "6",
             "--igmp-version",
             "v2",
             "--discovery-port",
             "1",
             "--discovery-port",
-            "2",
+            "6",
             "--url",
             "http://192.0.2.1",
             "-ojson",
@@ -1069,21 +1116,45 @@ def test_system_configure_uses_explicit_options_and_full_baseline(monkeypatch) -
     assert data["system"]["name"] == "Core Switch"
     assert data["system"]["static_ip"] == "192.0.2.10"
     assert data["system"]["management"]["admin_mac_address"] == "02:00:00:00:00:05"
-    assert data["system"]["management"]["allowed_port_numbers"] == [1, 6]
+    assert data["system"]["management"]["allowed_port_numbers"] == [1]
+    assert data["system"]["igmp"]["fast_leave_port_numbers"] == [6]
+    assert data["system"]["discovery_protocol_port_numbers"] == [1, 6]
     assert data["system"]["igmp"]["version"] == "v2"
     assert data["warnings"][0]["code"] == "management_lockout_risk"
     assert FakeDevice.system_readback_urls == ["http://192.0.2.10"]
+
+
+def test_system_configure_can_clear_allowed_port_mask(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+    mock_registry(monkeypatch)
+
+    result = runner.invoke(
+        app,
+        [
+            "system",
+            "configure",
+            "--clear-allow-ports",
+            "--url",
+            "http://192.0.2.1",
+            "-ojson",
+        ],
+    )
+
+    assert result.exit_code == 0
+    data = json.loads(result.stdout)["data"]
+    assert data["changed"] is True
+    assert data["system"]["management"]["allowed_port_numbers"] == []
+    assert data["warnings"][0]["code"] == "management_lockout_risk"
 
 
 @pytest.mark.parametrize(
     "arguments, message",
     [
         ([], "At least one system configuration option"),
-        (["--allow-port", "1"], "must include management port 6"),
         (
             ["--static-ip", "192.0.2.10", "--unset-static-ip"],
             "cannot be used together",
         ),
+        (["--allow-port", "1", "--clear-allow-ports"], "cannot be used together"),
         (["--admin-mac", "not-a-mac"], "hexadecimal octets"),
     ],
 )
@@ -1178,7 +1249,7 @@ def test_port_list_human_output_and_trailing_options(monkeypatch) -> None:  # ty
     assert "10 Mbps (half)" in result.stdout
     assert len(result.stdout.splitlines()[0]) == 80
     assert all(len(line) <= 80 for line in result.stdout.splitlines())
-    assert len(result.stdout.splitlines()) == 3
+    assert len(result.stdout.splitlines()) == 7
 
 
 def test_port_list_json_output(monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -1219,7 +1290,7 @@ def test_port_rename_human_changed_and_no_change(monkeypatch) -> None:  # type: 
     assert "no change required" in unchanged.stdout
 
 
-def test_port_rename_json_success(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_port_rename_json_success_for_port_6(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     mock_registry(monkeypatch)
 
     result = runner.invoke(
@@ -1227,7 +1298,7 @@ def test_port_rename_json_success(monkeypatch) -> None:  # type: ignore[no-untyp
         [
             "port",
             "rename",
-            "1",
+            "6",
             "Uplink",
             "--url",
             "http://192.0.2.1",
@@ -1239,13 +1310,13 @@ def test_port_rename_json_success(monkeypatch) -> None:  # type: ignore[no-untyp
     assert result.exit_code == 0
     data = json.loads(result.stdout)["data"]
     assert data["changed"] is True
-    assert data["port"]["number"] == 1
+    assert data["port"]["number"] == 6
     assert data["port"]["name"] == "Uplink"
-    assert data["port"]["speed_bps"] == 1_000_000_000
+    assert data["port"]["speed_bps"] is None
     assert data["port"]["negotiation"] == "auto"
 
 
-def test_port_configure_forced_json_uses_bps(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_port_configure_port_6_forced_json_uses_bps(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     mock_registry(monkeypatch)
 
     result = runner.invoke(
@@ -1253,7 +1324,7 @@ def test_port_configure_forced_json_uses_bps(monkeypatch) -> None:  # type: igno
         [
             "port",
             "configure",
-            "2",
+            "6",
             "--negotiation",
             "forced",
             "--speed-bps",
@@ -1272,7 +1343,7 @@ def test_port_configure_forced_json_uses_bps(monkeypatch) -> None:  # type: igno
     assert result.exit_code == 0
     data = json.loads(result.stdout)["data"]
     assert data["changed"] is True
-    assert data["port"]["number"] == 2
+    assert data["port"]["number"] == 6
     assert data["port"]["negotiation"] == {
         "speed_bps": 100_000_000,
         "duplex": "full",
@@ -1332,7 +1403,6 @@ def test_port_configure_auto_and_no_change_human(monkeypatch) -> None:  # type: 
             ],
             "must be 10000000 or 100000000",
         ),
-        (["port", "configure", "6", "--flow-control", "on"], "not in the range 1<=x<=5"),
     ],
 )
 def test_port_configure_rejects_invalid_option_combinations(
@@ -1412,7 +1482,7 @@ def test_forwarding_show_human_and_json_output(monkeypatch) -> None:  # type: ig
     assert json.loads(machine.stdout)["data"]["ports"][0]["lock"] is True
 
 
-def test_forwarding_configure_is_direct_and_returns_verified_state(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_forwarding_configure_port_6_is_direct_and_returns_verified_state(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     mock_registry(monkeypatch)
 
     changed = runner.invoke(
@@ -1420,7 +1490,7 @@ def test_forwarding_configure_is_direct_and_returns_verified_state(monkeypatch) 
         [
             "forwarding",
             "configure",
-            "2",
+            "6",
             "--lock",
             "on",
             "--lock-on-first",
@@ -1447,15 +1517,15 @@ def test_forwarding_configure_is_direct_and_returns_verified_state(monkeypatch) 
     assert changed.exit_code == 0
     data = json.loads(changed.stdout)["data"]
     assert data["changed"] is True
-    assert data["forwarding"]["ports"][1]["lock"] is True
-    assert data["forwarding"]["ports"][1]["lock_on_first"] is True
-    assert data["forwarding"]["ports"][1]["egress_rate_limit_bps"] == 1_000_000
+    assert data["forwarding"]["ports"][5]["lock"] is True
+    assert data["forwarding"]["ports"][5]["lock_on_first"] is True
+    assert data["forwarding"]["ports"][5]["egress_rate_limit_bps"] == 1_000_000
     assert cleared.exit_code == 0
     assert "no change required" not in cleared.stdout
     assert "unlimited" in cleared.stdout
 
 
-def test_forwarding_matrix_preserves_port_6_and_returns_verified_state(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_forwarding_matrix_configures_port_6_explicitly(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     mock_registry(monkeypatch)
 
     result = runner.invoke(
@@ -1463,9 +1533,11 @@ def test_forwarding_matrix_preserves_port_6_and_returns_verified_state(monkeypat
         [
             "forwarding",
             "configure-matrix",
-            "1",
+            "6",
             "--destination-port",
             "1",
+            "--destination-port",
+            "6",
             "--url",
             "http://192.0.2.1",
             "-ojson",
@@ -1475,10 +1547,10 @@ def test_forwarding_matrix_preserves_port_6_and_returns_verified_state(monkeypat
     assert result.exit_code == 0
     data = json.loads(result.stdout)["data"]
     assert data["changed"] is True
-    assert data["forwarding"]["ports"][0]["destination_port_numbers"] == [1, 6]
+    assert data["forwarding"]["ports"][5]["destination_port_numbers"] == [1, 6]
 
 
-def test_forwarding_matrix_allows_explicit_empty_ethernet_destinations(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_forwarding_matrix_uses_only_explicit_destinations(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     mock_registry(monkeypatch)
 
     result = runner.invoke(
@@ -1496,10 +1568,10 @@ def test_forwarding_matrix_allows_explicit_empty_ethernet_destinations(monkeypat
     assert result.exit_code == 0
     data = json.loads(result.stdout)["data"]
     assert data["changed"] is True
-    assert data["forwarding"]["ports"][1]["destination_port_numbers"] == [6]
+    assert data["forwarding"]["ports"][1]["destination_port_numbers"] == []
 
 
-def test_forwarding_mirroring_configures_nonmanagement_source_and_target(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_forwarding_mirroring_configures_port_6_source_and_target(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     mock_registry(monkeypatch)
 
     result = runner.invoke(
@@ -1507,11 +1579,11 @@ def test_forwarding_mirroring_configures_nonmanagement_source_and_target(monkeyp
         [
             "forwarding",
             "configure-mirroring",
-            "2",
+            "6",
             "--ingress",
             "on",
             "--target-port",
-            "1",
+            "6",
             "--url",
             "http://192.0.2.1",
             "-ojson",
@@ -1520,8 +1592,8 @@ def test_forwarding_mirroring_configures_nonmanagement_source_and_target(monkeyp
 
     assert result.exit_code == 0
     data = json.loads(result.stdout)["data"]
-    assert data["forwarding"]["ports"][1]["mirror_ingress"] is True
-    assert data["forwarding"]["mirror_target_port"] == 1
+    assert data["forwarding"]["ports"][5]["mirror_ingress"] is True
+    assert data["forwarding"]["mirror_target_port"] == 6
 
 
 def test_igmp_list_human_and_json_output(monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -1585,7 +1657,7 @@ def test_host_add_and_remove_emit_verified_machine_tables(monkeypatch) -> None: 
             "--vlan",
             "20",
             "--port",
-            "5",
+            "6",
             "--url",
             "http://192.0.2.1",
             "-ojson",
@@ -1611,7 +1683,7 @@ def test_host_add_and_remove_emit_verified_machine_tables(monkeypatch) -> None: 
     assert added_data["changed"] is True
     assert len(added_data["hosts"]) == 2
     assert added_data["hosts"][0]["mac_address"] == "02:00:00:00:00:01"
-    assert added_data["hosts"][-1]["port_numbers"] == [5]
+    assert added_data["hosts"][-1]["port_numbers"] == [6]
     assert added_data["hosts"][-1]["mac_address"] == "02:00:00:00:00:03"
     assert removed.exit_code == 0
     assert json.loads(removed.stdout)["data"]["hosts"] == []
@@ -1648,7 +1720,7 @@ def test_host_add_updates_existing_key_in_place(monkeypatch) -> None:  # type: i
             "--vlan",
             "10",
             "--port",
-            "5",
+            "6",
             "--url",
             "http://192.0.2.1",
             "-ojson",
@@ -1661,7 +1733,7 @@ def test_host_add_updates_existing_key_in_place(monkeypatch) -> None:  # type: i
         "02:00:00:00:00:01",
         "02:00:00:00:00:02",
     ]
-    assert hosts[0]["port_numbers"] == [5]
+    assert hosts[0]["port_numbers"] == [6]
 
 
 def test_acl_add_and_remove_emit_verified_machine_tables(monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -1673,7 +1745,7 @@ def test_acl_add_and_remove_emit_verified_machine_tables(monkeypatch) -> None:  
             "acl",
             "add",
             "--ingress-port",
-            "5",
+            "6",
             "--drop",
             "--url",
             "http://192.0.2.1",
@@ -1698,7 +1770,7 @@ def test_acl_add_and_remove_emit_verified_machine_tables(monkeypatch) -> None:  
     assert added_data["rules"][0]["ingress_port_numbers"] == [1, 2]
     assert added_data["rules"][-1]["number"] == 2
     assert added_data["rules"][-1]["drop"] is True
-    assert added_data["rules"][-1]["ingress_port_numbers"] == [5]
+    assert added_data["rules"][-1]["ingress_port_numbers"] == [6]
     assert removed.exit_code == 0
     assert json.loads(removed.stdout)["data"]["rules"] == []
 
@@ -1722,7 +1794,7 @@ def test_rstp_show_human_and_json_output(monkeypatch) -> None:  # type: ignore[n
     assert data["ports"][0]["state"] == "forwarding"
 
 
-def test_rstp_configure_is_direct_and_returns_verified_state(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_rstp_configure_port_6_is_direct_and_returns_verified_state(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     mock_registry(monkeypatch)
 
     changed = runner.invoke(
@@ -1730,7 +1802,7 @@ def test_rstp_configure_is_direct_and_returns_verified_state(monkeypatch) -> Non
         [
             "rstp",
             "configure",
-            "1",
+            "6",
             "--state",
             "disabled",
             "--url",
@@ -1743,7 +1815,7 @@ def test_rstp_configure_is_direct_and_returns_verified_state(monkeypatch) -> Non
         [
             "rstp",
             "configure",
-            "1",
+            "6",
             "--state",
             "enabled",
             "--url",
@@ -1754,7 +1826,7 @@ def test_rstp_configure_is_direct_and_returns_verified_state(monkeypatch) -> Non
     assert changed.exit_code == 0
     data = json.loads(changed.stdout)["data"]
     assert data["changed"] is True
-    assert data["rstp"]["ports"][0]["enabled"] is False
+    assert data["rstp"]["ports"][5]["enabled"] is False
     assert no_op.exit_code == 0
     assert "no change required" in no_op.stdout
 
@@ -1977,7 +2049,7 @@ def test_vlan_list_human_and_json_output(monkeypatch) -> None:  # type: ignore[n
     assert vlan["ports"][1]["mode"] == "not_member"
 
 
-def test_vlan_port_configure_is_direct_and_returns_verified_state(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_vlan_port_6_configure_is_direct_and_returns_verified_state(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     mock_registry(monkeypatch)
 
     result = runner.invoke(
@@ -1985,7 +2057,7 @@ def test_vlan_port_configure_is_direct_and_returns_verified_state(monkeypatch) -
         [
             "vlan",
             "configure-port",
-            "1",
+            "6",
             "--receive",
             "untagged_only",
             "--force-vlan-id",
@@ -2001,9 +2073,9 @@ def test_vlan_port_configure_is_direct_and_returns_verified_state(monkeypatch) -
     assert result.exit_code == 0
     data = json.loads(result.stdout)["data"]
     assert data["changed"] is True
-    assert data["ports"][0]["receive"] == "untagged_only"
-    assert data["ports"][0]["force_vlan_id"] is False
-    assert data["ports"][0]["egress"] == "strip"
+    assert data["ports"][5]["receive"] == "untagged_only"
+    assert data["ports"][5]["force_vlan_id"] is False
+    assert data["ports"][5]["egress"] == "strip"
 
 
 def test_vlan_table_set_and_remove_are_direct_full_table_plans(monkeypatch) -> None:  # type: ignore[no-untyped-def]
@@ -2018,7 +2090,7 @@ def test_vlan_table_set_and_remove_are_direct_full_table_plans(monkeypatch) -> N
             "--igmp-snooping",
             "on",
             "--port-mode",
-            "5=strip",
+            "6=strip",
             "--url",
             "http://192.0.2.1",
             "-ojson",
@@ -2039,13 +2111,12 @@ def test_vlan_table_set_and_remove_are_direct_full_table_plans(monkeypatch) -> N
     assert changed.exit_code == 0
     changed_vlan = json.loads(changed.stdout)["data"]["vlans"][0]
     assert changed_vlan["igmp_snooping"] is True
-    assert changed_vlan["ports"][4]["mode"] == "strip"
-    assert changed_vlan["ports"][5]["mode"] == "not_member"
+    assert changed_vlan["ports"][5]["mode"] == "strip"
     assert removed.exit_code == 0
     assert json.loads(removed.stdout)["data"]["vlans"] == []
 
 
-def test_vlan_table_cli_rejects_port_6_without_prompting(monkeypatch) -> None:  # type: ignore[no-untyped-def]
+def test_vlan_table_cli_accepts_port_6_without_prompting(monkeypatch) -> None:  # type: ignore[no-untyped-def]
     mock_registry(monkeypatch)
 
     result = runner.invoke(
@@ -2058,8 +2129,10 @@ def test_vlan_table_cli_rejects_port_6_without_prompting(monkeypatch) -> None:  
             "6=strip",
             "--url",
             "http://192.0.2.1",
+            "-ojson",
         ],
     )
 
-    assert result.exit_code == 2
-    assert "between 1 and 5" in result.output
+    assert result.exit_code == 0
+    vlan = json.loads(result.stdout)["data"]["vlans"][0]
+    assert vlan["ports"][5] == {"port_number": 6, "mode": "strip"}

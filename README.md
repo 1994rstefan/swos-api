@@ -187,29 +187,27 @@ groups, and ACL rules. See the
 Device/port-name, port-configuration, complete SNMP configuration, and static-host
 table writes use read-before-write, skip no-op POSTs, and verify the complete
 relevant writable state after the change. Static-host mutations also require the
-fresh adapter state to match the caller's expected baseline. Static-host targets
-are limited to Ethernet ports 1-5; port 6 is reserved for SFP management. SNMP
-community write values are accepted only through secret-bearing interfaces and
-are redacted from CLI and Ansible write results. Normalized core reads, CLI
-`snmp show`, and Ansible SNMP facts intentionally expose the configured value.
+fresh adapter state to match the caller's expected baseline. Targets may use the
+CSS106's copper ports 1-5 and SFP port 6. SNMP community write values are
+accepted only through secret-bearing interfaces and are redacted from CLI and
+Ansible write results. Normalized core reads, CLI `snmp show`, and Ansible SNMP
+facts intentionally expose the configured value.
 
 Per-port RSTP enable, bridge-global RSTP, forwarding lock, lock-on-first,
 egress-rate, matrix, and mirroring writes are exposed. They require the
 adapter's fresh configuration to match the CLI baseline, preserve the complete
-endpoint group, skip no-ops, and verify complete-group readback. Port 6's RSTP
-bit, forwarding row, and every destination relationship involving port 6 are
-immutable. Port 6 cannot be a mirror source or target.
+endpoint group, skip no-ops, and verify complete-group readback. Per-port and
+matrix operations accept ports 1-6.
 
 Per-port VLAN policy writes cover `vlan`, `vlni`, `dvid`, `fvid`, and `vlnh`
-for Ethernet ports 1-5. They require an exact expected baseline, preserve all
-five policy values for management port 6, skip no-ops, and verify complete-group
-readback. Guarded whole-table `/vlan.b` replacement is implemented with the same
-identity, baseline, no-op, and full readback checks. Every desired table must
-preserve port 6 membership for every VLAN ID.
+for ports 1-6 and require an exact expected baseline, complete-group
+serialization, no-op detection, and complete-group readback. Guarded whole-table
+`/vlan.b` replacement is implemented with the same identity, baseline, no-op,
+and full readback checks, with membership options for all six ports.
 
 Guarded ACL replacement and typed CLI mutation commands are exposed. ACL ingress
-is restricted to Ethernet ports 1-5; full-table writes require an exact baseline
-and verify exact ordered readback.
+accepts ports 1-6; full-table writes require an exact baseline and verify exact
+ordered readback.
 
 ## License
 

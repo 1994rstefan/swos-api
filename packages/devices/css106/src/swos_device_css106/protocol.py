@@ -350,8 +350,6 @@ def encode_system_configuration_update(
         desired = replace(desired, allow_prefix_length=update.allow_prefix_length)
     if update.allowed_port_numbers is not None:
         _validate_system_mask_ports(update.allowed_port_numbers, identity, "management allowed")
-        if 6 not in update.allowed_port_numbers:
-            raise InvalidOperationError("CSS106 management allowed ports must include port 6")
         desired = replace(desired, allowed_ports_mask=_port_mask(update.allowed_port_numbers))
     if update.allowed_vlan_id is not None:
         desired = replace(
@@ -385,18 +383,6 @@ def encode_system_configuration_update(
             discovery_protocol_mask=_port_mask(update.discovery_protocol_port_numbers),
         )
 
-    management_bit = 1 << 5
-    if not desired.allowed_ports_mask & management_bit:
-        raise InvalidOperationError("CSS106 management allowed ports must include port 6")
-    if any(
-        (before ^ after) & management_bit
-        for before, after in (
-            (state.allowed_ports_mask, desired.allowed_ports_mask),
-            (state.igmp_fast_leave_mask, desired.igmp_fast_leave_mask),
-            (state.discovery_protocol_mask, desired.discovery_protocol_mask),
-        )
-    ):
-        raise InvalidOperationError("CSS106 system writes cannot change port 6 mask state")
     return _serialize_system_configuration_write_state(desired), desired
 
 
@@ -541,7 +527,7 @@ def encode_port_name_update(
 
     encoded_name = validate_port_name(update.name)
     state = link_write_state_from_payload(data, identity)
-    _validate_writable_port(update.number, identity)
+    _validate_port_number(update.number, identity)
 
     names = list(state.raw_names)
     names[update.number - 1] = encoded_name.hex()
@@ -554,10 +540,10 @@ def encode_port_configuration_update(
     identity: DeviceIdentity,
     update: PortConfigurationUpdate,
 ) -> tuple[bytes, LinkWriteState]:
-    """Encode a complete link write while changing only one Ethernet port."""
+    """Encode a complete link write while changing only one port."""
 
     state = link_write_state_from_payload(data, identity)
-    _validate_writable_port(update.number, identity)
+    _validate_port_number(update.number, identity)
     bit = 1 << (update.number - 1)
     desired = state
 
@@ -736,7 +722,7 @@ def static_hosts_from_payload(
 def encode_static_hosts(hosts: tuple[HostEntry, ...], identity: DeviceIdentity) -> bytes:
     """Validate and encode the complete ordered CSS106 static host table."""
 
-    _port_count(identity)
+    port_count = _port_count(identity)
     if len(hosts) > MAX_STATIC_HOSTS:
         raise InvalidOperationError(
             f"CSS106 static host table cannot exceed {MAX_STATIC_HOSTS} entries"
@@ -762,7 +748,9 @@ def encode_static_hosts(hosts: tuple[HostEntry, ...], identity: DeviceIdentity) 
             raise InvalidOperationError(
                 f"Static host replacement row {index + 1} requires a VLAN ID"
             )
-        _validate_table_ports(host.port_numbers, 5, f"Static host replacement row {index + 1}")
+        _validate_table_ports(
+            host.port_numbers, port_count, f"Static host replacement row {index + 1}"
+        )
         key = (host.mac_address, host.vlan_id)
         if key in seen:
             raise InvalidOperationError(
@@ -887,15 +875,13 @@ def encode_rstp_port_enable_update(
     identity: DeviceIdentity,
     update: RstpPortEnableUpdate,
 ) -> tuple[bytes, RstpEnableWriteState]:
-    """Encode the complete RSTP-enable group while preserving management port 6."""
+    """Encode the complete RSTP-enable group while changing one port."""
 
     state = rstp_enable_write_state_from_payload(data, identity)
-    _validate_writable_port(update.number, identity)
+    _validate_port_number(update.number, identity)
     bit = 1 << (update.number - 1)
     enabled_mask = state.enabled_mask | bit if update.enabled else state.enabled_mask & ~bit
     desired = replace(state, enabled_mask=enabled_mask)
-    if (state.enabled_mask ^ desired.enabled_mask) & (1 << 5):
-        raise InvalidOperationError("CSS106 RSTP writes cannot change management port 6")
     return _serialize_rstp_enable_write_state(desired), desired
 
 
@@ -1122,11 +1108,10 @@ def encode_forwarding_port_policy_update(
     identity: DeviceIdentity,
     update: ForwardingPortPolicyUpdate,
 ) -> tuple[bytes, ForwardingWriteState]:
-    """Encode a complete forwarding group with only safe per-port policy changes."""
+    """Encode a complete forwarding group with one per-port policy change."""
 
     state = forwarding_write_state_from_payload(data, identity)
-    _validate_forwarding_write_safety(state)
-    _validate_writable_port(update.number, identity)
+    _validate_port_number(update.number, identity)
     bit = 1 << (update.number - 1)
     desired = state
     if update.lock is not None:
@@ -1157,11 +1142,10 @@ def encode_forwarding_matrix_update(
     identity: DeviceIdentity,
     update: ForwardingMatrixUpdate,
 ) -> tuple[bytes, ForwardingWriteState]:
-    """Encode one matrix row without changing any relationship involving port 6."""
+    """Encode one forwarding matrix row."""
 
     state = forwarding_write_state_from_payload(data, identity)
-    _validate_forwarding_write_safety(state)
-    _validate_writable_port(update.number, identity)
+    _validate_port_number(update.number, identity)
     port_count = _port_count(identity)
     _validate_table_ports(
         update.destination_port_numbers,
@@ -1170,10 +1154,6 @@ def encode_forwarding_matrix_update(
     )
     masks = list(state.destination_masks)
     new_mask = _port_mask(update.destination_port_numbers)
-    if (masks[update.number - 1] ^ new_mask) & (1 << 5):
-        raise InvalidOperationError(
-            "CSS106 forwarding writes cannot alter a destination relationship involving port 6"
-        )
     masks[update.number - 1] = new_mask
     desired = replace(state, destination_masks=tuple(masks))
     return _serialize_forwarding_write_state(desired), desired
@@ -1184,11 +1164,10 @@ def encode_forwarding_mirroring_update(
     identity: DeviceIdentity,
     update: ForwardingMirroringUpdate,
 ) -> tuple[bytes, ForwardingWriteState]:
-    """Encode complete mirroring state while excluding management port 6."""
+    """Encode complete mirroring state while changing one source and optional target."""
 
     state = forwarding_write_state_from_payload(data, identity)
-    _validate_forwarding_write_safety(state)
-    _validate_writable_port(update.source_port_number, identity)
+    _validate_port_number(update.source_port_number, identity)
     bit = 1 << (update.source_port_number - 1)
     desired = state
     if update.mirror_ingress is not None:
@@ -1212,7 +1191,7 @@ def encode_forwarding_mirroring_update(
     if update.mirror_target_port is not None:
         target_mask = 0
         if update.mirror_target_port != "none":
-            _validate_writable_port(update.mirror_target_port, identity)
+            _validate_port_number(update.mirror_target_port, identity)
             target_mask = 1 << (update.mirror_target_port - 1)
         desired = replace(desired, mirror_target_mask=target_mask)
     return _serialize_forwarding_write_state(desired), desired
@@ -1326,10 +1305,6 @@ def encode_acl_rules(rules: tuple[AclRule, ...], identity: DeviceIdentity) -> by
             port_count,
             f"ACL replacement rule {rule.number} ingress",
         )
-        if 6 in rule.ingress_port_numbers:
-            raise InvalidOperationError(
-                f"ACL replacement rule {rule.number} includes protected management port 6 ingress"
-            )
         _validate_table_ports(
             rule.redirect_port_numbers,
             port_count,
@@ -1432,10 +1407,10 @@ def encode_port_vlan_policy_update(
     identity: DeviceIdentity,
     update: PortVlanPolicyUpdate,
 ) -> tuple[bytes, PortVlanWriteState]:
-    """Encode a complete VLAN group while changing only one Ethernet port."""
+    """Encode a complete VLAN group while changing only one port."""
 
     state = port_vlan_write_state_from_payload(data, identity)
-    _validate_writable_port(update.number, identity)
+    _validate_port_number(update.number, identity)
     index = update.number - 1
     desired = state
     if update.mode is not None:
@@ -1462,8 +1437,6 @@ def encode_port_vlan_policy_update(
         values = list(state.egress_modes)
         values[index] = tuple(VlanEgressMode).index(update.egress)
         desired = replace(desired, egress_modes=tuple(values))
-    if _port_vlan_state_at(desired, 6) != _port_vlan_state_at(state, 6):
-        raise InvalidOperationError("CSS106 VLAN policy writes cannot change management port 6")
     return _serialize_port_vlan_write_state(desired), desired
 
 
@@ -1534,23 +1507,13 @@ def encode_vlans(
     expected_current: tuple[VlanInfo, ...],
     identity: DeviceIdentity,
 ) -> bytes:
-    """Validate and encode the complete VLAN table without changing port 6 membership."""
+    """Validate and encode the complete VLAN table."""
 
     port_count = _port_count(identity)
     if len(vlans) > MAX_VLAN_ENTRIES:
         raise InvalidOperationError(f"CSS106 VLAN table cannot exceed {MAX_VLAN_ENTRIES} entries")
     _validate_vlan_table(expected_current, port_count, "expected VLAN baseline")
     _validate_vlan_table(vlans, port_count, "VLAN replacement")
-
-    not_member = VlanMembershipMode.NOT_MEMBER
-    expected_port_6 = {vlan.vlan_id: vlan.ports[5].mode for vlan in expected_current}
-    desired_port_6 = {vlan.vlan_id: vlan.ports[5].mode for vlan in vlans}
-    for vlan_id in expected_port_6.keys() | desired_port_6.keys():
-        if expected_port_6.get(vlan_id, not_member) != desired_port_6.get(vlan_id, not_member):
-            raise InvalidOperationError(
-                f"CSS106 VLAN replacement cannot change management port 6 membership "
-                f"for VLAN {vlan_id}"
-            )
 
     membership_modes = tuple(VlanMembershipMode)
     rows = []
@@ -1585,11 +1548,9 @@ def _port_count(identity: DeviceIdentity) -> int:
         raise ProtocolError(f"Unknown CSS106 product {identity.product_code!r}") from exc
 
 
-def _validate_writable_port(number: int, identity: DeviceIdentity) -> None:
+def _validate_port_number(number: int, identity: DeviceIdentity) -> None:
     port_count = _port_count(identity)
-    if number == 6 and port_count >= 6:
-        raise InvalidOperationError("Port 6 is the SFP management port and cannot be modified")
-    if number < 1 or number > min(5, port_count):
+    if number < 1 or number > port_count:
         raise InvalidOperationError(f"Port {number} does not exist on {identity.product_code}")
 
 
@@ -1597,7 +1558,7 @@ def _validate_system_mask_ports(
     port_numbers: tuple[int, ...], identity: DeviceIdentity, label: str
 ) -> None:
     port_count = _port_count(identity)
-    if any(number > port_count for number in port_numbers):
+    if any(number < 1 or number > port_count for number in port_numbers):
         raise InvalidOperationError(f"CSS106 {label} ports must be between 1 and {port_count}")
     if port_numbers != tuple(sorted(port_numbers)):
         raise InvalidOperationError(f"CSS106 {label} ports must be in ascending order")
@@ -1696,17 +1657,6 @@ def _serialize_port_vlan_write_state(state: PortVlanWriteState) -> bytes:
     ).encode("ascii")
 
 
-def _port_vlan_state_at(state: PortVlanWriteState, number: int) -> tuple[int, ...]:
-    index = number - 1
-    return (
-        state.modes[index],
-        state.receive_modes[index],
-        state.default_vlan_ids[index],
-        int(bool(state.force_vlan_id_mask & (1 << index))),
-        state.egress_modes[index],
-    )
-
-
 def _validate_vlan_table(vlans: tuple[VlanInfo, ...], port_count: int, label: str) -> None:
     vlan_ids = tuple(vlan.vlan_id for vlan in vlans)
     if vlan_ids != tuple(sorted(set(vlan_ids))):
@@ -1731,18 +1681,6 @@ def _validate_vlan_table(vlans: tuple[VlanInfo, ...], port_count: int, label: st
             raise InvalidOperationError(
                 f"{label} VLAN {vlan.vlan_id} must declare ports 1-{port_count} in order"
             )
-
-
-def _validate_forwarding_write_safety(state: ForwardingWriteState) -> None:
-    management_bit = 1 << 5
-    if (
-        state.mirror_ingress_mask & management_bit
-        or state.mirror_egress_mask & management_bit
-        or state.mirror_target_mask & management_bit
-    ):
-        raise InvalidOperationError(
-            "CSS106 forwarding writes require management port 6 to be absent from mirroring"
-        )
 
 
 def _validate_ui_text(value: str, label: str, maximum_units: int) -> bytes:

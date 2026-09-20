@@ -54,7 +54,7 @@ def test_acl_nested_schema_matches_public_rule_model() -> None:
 
     schema = cast(Mock, run_module).call_args.args[1]["rules"]["options"]
     assert set(schema) == set(AclRule.model_fields)
-    assert schema["ingress_port_numbers"]["choices"] == [1, 2, 3, 4, 5]
+    assert schema["ingress_port_numbers"]["choices"] == [1, 2, 3, 4, 5, 6]
     assert schema["redirect_port_numbers"]["choices"] == [1, 2, 3, 4, 5, 6]
 
 
@@ -67,6 +67,37 @@ def test_vlan_nested_schema_matches_public_models_except_internal_position() -> 
     assert set(schema) == set(VlanInfo.model_fields) - {"table_position"}
     assert set(schema["ports"]["options"]) == set(VlanPortMembership.model_fields)
     assert schema["ports"]["options"]["port_number"]["choices"] == [1, 2, 3, 4, 5, 6]
+
+
+@pytest.mark.parametrize(
+    ("name", "path"),
+    [
+        ("port_name", ("port",)),
+        ("port_configuration", ("port",)),
+        ("static_hosts", ("hosts", "options", "port_numbers")),
+        ("rstp_port", ("port",)),
+        ("forwarding_port_policy", ("port",)),
+        ("vlan_port_policy", ("port",)),
+        ("acl_rules", ("rules", "options", "ingress_port_numbers")),
+        ("acl_rules", ("rules", "options", "redirect_port_numbers")),
+        ("forwarding_matrix", ("port",)),
+        ("forwarding_matrix", ("destination_port_numbers",)),
+        ("forwarding_mirroring", ("source_port_number",)),
+        ("system_configuration", ("allowed_port_numbers",)),
+        ("system_configuration", ("igmp_fast_leave_port_numbers",)),
+        ("system_configuration", ("discovery_protocol_port_numbers",)),
+        ("vlan_table", ("vlans", "options", "ports", "options", "port_number")),
+    ],
+)
+def test_all_port_schemas_accept_ports_one_through_six(name: str, path: tuple[str, ...]) -> None:
+    module = _module(name)
+    with patch.object(module, "run_module") as run_module:
+        module.main()
+
+    option = cast(dict[str, Any], cast(Mock, run_module).call_args.args[1])
+    for key in path:
+        option = option[key]
+    assert option["choices"] == [1, 2, 3, 4, 5, 6]
 
 
 def test_both_password_inputs_are_no_log() -> None:

@@ -7,15 +7,15 @@ DOCUMENTATION = r"""
 module: vlan_port_policy
 short_description: Manage per-port SwOS VLAN policy
 description:
-  - Manages ingress and egress VLAN policy on Ethernet ports 1 through 5.
+  - Manages ingress and egress VLAN policy on switch ports 1 through 6.
 version_added: "0.1.0"
 extends_documentation_fragment: [swos.api.connection]
 options:
   port:
-    description: Ethernet port number.
+    description: Switch-port number.
     type: int
     required: true
-    choices: [1, 2, 3, 4, 5]
+    choices: [1, 2, 3, 4, 5, 6]
   mode:
     description: Ingress VLAN enforcement mode.
     type: str
@@ -65,7 +65,7 @@ def main() -> None:
     run_module(
         "vlan_port_policy",
         {
-            "port": {"type": "int", "required": True, "choices": [1, 2, 3, 4, 5]},
+            "port": {"type": "int", "required": True, "choices": [1, 2, 3, 4, 5, 6]},
             "mode": {
                 "type": "str",
                 "choices": ["disabled", "optional", "enabled", "strict"],

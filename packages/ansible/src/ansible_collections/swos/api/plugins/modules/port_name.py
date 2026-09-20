@@ -5,17 +5,17 @@
 DOCUMENTATION = r"""
 ---
 module: port_name
-short_description: Manage a SwOS Ethernet port name
+short_description: Manage a SwOS switch-port name
 description:
-  - Sets or clears the name of Ethernet ports 1 through 5.
+  - Sets or clears the name of switch ports 1 through 6.
 version_added: "0.1.0"
 extends_documentation_fragment: [swos.api.connection]
 options:
   port:
-    description: Ethernet port number.
+    description: Switch-port number.
     type: int
     required: true
-    choices: [1, 2, 3, 4, 5]
+    choices: [1, 2, 3, 4, 5, 6]
   name:
     description:
       - Desired printable Unicode port name, at most 16 UTF-16 code units.
@@ -49,7 +49,7 @@ def main() -> None:
     run_module(
         "port_name",
         {
-            "port": {"type": "int", "required": True, "choices": [1, 2, 3, 4, 5]},
+            "port": {"type": "int", "required": True, "choices": [1, 2, 3, 4, 5, 6]},
             "name": {"type": "str", "required": True},
         },
     )

@@ -25,11 +25,11 @@ options:
           - Omitted or null values are derived from list order.
         type: int
       ingress_port_numbers:
-        description: Ingress Ethernet ports.
+        description: Ingress switch ports.
         type: list
         elements: int
         required: true
-        choices: [1, 2, 3, 4, 5]
+        choices: [1, 2, 3, 4, 5, 6]
       source_mac:
         description: Source MAC match, or null for any.
         type: str
@@ -170,7 +170,7 @@ def main() -> None:
                         "type": "list",
                         "elements": "int",
                         "required": True,
-                        "choices": [1, 2, 3, 4, 5],
+                        "choices": [1, 2, 3, 4, 5, 6],
                     },
                     "source_mac": {"type": "str"},
                     "source_mac_mask": {"type": "str", "default": "ff:ff:ff:ff:ff:ff"},

@@ -495,8 +495,6 @@ def test_rb260gs_219_acl_port_5_no_action_rule_and_restore_exact_table() -> None
     original = device.get_acl_rules()
     if len(original) >= 32:
         pytest.skip("ACL table is full")
-    if any(6 in rule.ingress_port_numbers for rule in original):
-        pytest.skip("ACL table contains protected port-6 ingress and cannot be round-tripped")
     temporary_rule = AclRule(
         number=len(original) + 1,
         ingress_port_numbers=(5,),

@@ -7,15 +7,15 @@ DOCUMENTATION = r"""
 module: rstp_port
 short_description: Manage per-port SwOS RSTP enable state
 description:
-  - Enables or disables RSTP on Ethernet ports 1 through 5.
+  - Enables or disables RSTP on switch ports 1 through 6.
 version_added: "0.1.0"
 extends_documentation_fragment: [swos.api.connection]
 options:
   port:
-    description: Ethernet port number.
+    description: Switch-port number.
     type: int
     required: true
-    choices: [1, 2, 3, 4, 5]
+    choices: [1, 2, 3, 4, 5, 6]
   enabled:
     description: Whether RSTP is enabled on the port.
     type: bool
@@ -47,7 +47,7 @@ def main() -> None:
     run_module(
         "rstp_port",
         {
-            "port": {"type": "int", "required": True, "choices": [1, 2, 3, 4, 5]},
+            "port": {"type": "int", "required": True, "choices": [1, 2, 3, 4, 5, 6]},
             "enabled": {"type": "bool", "required": True},
         },
     )

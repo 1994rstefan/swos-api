@@ -12,7 +12,7 @@ Run modules in a local play or with `delegate_to: localhost`; they use the
 controller's Python environment and install nothing on the switch.
 
 All modules support check mode. Use `swos.api.facts` for normalized read data;
-configuration modules cover device and port names, Ethernet port
+configuration modules cover device and port names, switch-port
 configuration, complete SNMP service configuration, SNMP metadata, static hosts,
 per-port RSTP and forwarding, and per-port VLAN policy. They also cover system configuration, password rotation,
 complete ordered ACL and VLAN tables, bridge RSTP, forwarding matrix rows, and

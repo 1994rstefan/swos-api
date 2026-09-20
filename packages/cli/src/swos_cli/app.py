@@ -531,6 +531,7 @@ def system_configure(
         list[int] | None,
         typer.Option("--allow-port", min=1, max=6, help="Repeat for the full allowed mask."),
     ] = None,
+    clear_allow_ports: Annotated[bool, typer.Option("--clear-allow-ports")] = False,
     allow_vlan: Annotated[int | None, typer.Option("--allow-vlan", min=1, max=4095)] = None,
     unset_allow_vlan: Annotated[bool, typer.Option("--unset-allow-vlan")] = False,
     independent_vlan_lookup: Annotated[
@@ -570,6 +571,10 @@ def system_configure(
         (allow_from is not None and unset_allow_from, "--allow-from and --unset-allow-from"),
         (allow_vlan is not None and unset_allow_vlan, "--allow-vlan and --unset-allow-vlan"),
         (
+            allow_port is not None and clear_allow_ports,
+            "--allow-port and --clear-allow-ports",
+        ),
+        (
             igmp_fast_leave_port is not None and clear_igmp_fast_leave_ports,
             "--igmp-fast-leave-port and --clear-igmp-fast-leave-ports",
         ),
@@ -605,6 +610,7 @@ def system_configure(
             unset_admin_mac,
             unset_allow_from,
             unset_allow_vlan,
+            clear_allow_ports,
             clear_igmp_fast_leave_ports,
             clear_discovery_ports,
         )
@@ -612,8 +618,6 @@ def system_configure(
         raise typer.BadParameter("At least one system configuration option is required")
 
     allowed_ports = _system_ports(allow_port, "--allow-port")
-    if allowed_ports is not None and 6 not in allowed_ports:
-        raise typer.BadParameter("--allow-port must include management port 6")
     fast_leave_ports = _system_ports(igmp_fast_leave_port, "--igmp-fast-leave-port")
     discovery_ports = _system_ports(discovery_port, "--discovery-port")
     try:
@@ -624,7 +628,7 @@ def system_configure(
             name=name,
             allow_from="unset" if unset_allow_from else allow_from,
             allow_prefix_length=allow_prefix_length,
-            allowed_port_numbers=allowed_ports,
+            allowed_port_numbers=(() if clear_allow_ports else allowed_ports),
             allowed_vlan_id="unset" if unset_allow_vlan else allow_vlan,
             independent_vlan_lookup=(
                 None
@@ -762,9 +766,7 @@ def port_rename(
 @port_app.command("configure")
 def port_configure(
     ctx: typer.Context,
-    number: Annotated[
-        int, typer.Argument(min=1, max=5, help="Ethernet port number to configure (1-5).")
-    ],
+    number: Annotated[int, typer.Argument(min=1, max=6, help="Port number to configure (1-6).")],
     state: Annotated[
         PortStateOption | None,
         typer.Option("--state", help="Set the port state: enabled or disabled."),
@@ -786,7 +788,7 @@ def port_configure(
         typer.Option("--flow-control", help="Set flow control: on or off."),
     ] = None,
 ) -> None:
-    """Set and verify Ethernet port configuration without prompting."""
+    """Set and verify port configuration without prompting."""
 
     if state is None and negotiation is None and flow_control is None:
         raise typer.BadParameter("At least one configuration option is required")
@@ -1012,9 +1014,7 @@ def forwarding_show(ctx: typer.Context) -> None:
 @forwarding_app.command("configure")
 def forwarding_configure(
     ctx: typer.Context,
-    number: Annotated[
-        int, typer.Argument(min=1, max=5, help="Ethernet port number to configure (1-5).")
-    ],
+    number: Annotated[int, typer.Argument(min=1, max=6, help="Port number to configure (1-6).")],
     lock: Annotated[
         ToggleOption | None, typer.Option("--lock", help="Set port locking on or off.")
     ] = None,
@@ -1091,17 +1091,14 @@ def forwarding_configure(
 @forwarding_app.command("configure-matrix")
 def forwarding_configure_matrix(
     ctx: typer.Context,
-    number: Annotated[int, typer.Argument(min=1, max=5, help="Ethernet source port number (1-5).")],
+    number: Annotated[int, typer.Argument(min=1, max=6, help="Source port number (1-6).")],
     destination_port: Annotated[
         list[int] | None,
         typer.Option(
             "--destination-port",
             min=1,
-            max=5,
-            help=(
-                "Allowed Ethernet destination (repeatable; omit to clear Ethernet destinations; "
-                "port 6 is preserved automatically)."
-            ),
+            max=6,
+            help="Allowed destination port (repeatable; omit to clear destinations).",
         ),
     ] = None,
 ) -> None:
@@ -1114,10 +1111,7 @@ def forwarding_configure_matrix(
     try:
         connected_device = _connect_device(cli_context)
         current = connected_device.get_forwarding()
-        current_port = next(port for port in current.ports if port.number == number)
         destinations = tuple(sorted(destination_port or ()))
-        if 6 in current_port.destination_port_numbers:
-            destinations = (*destinations, 6)
         result = connected_device.set_forwarding_matrix(
             ForwardingMatrixUpdate(number=number, destination_port_numbers=destinations),
             expected_current=current,
@@ -1145,7 +1139,7 @@ def forwarding_configure_matrix(
 def forwarding_configure_mirroring(
     ctx: typer.Context,
     source_port_number: Annotated[
-        int, typer.Argument(min=1, max=5, help="Ethernet mirror source port (1-5).")
+        int, typer.Argument(min=1, max=6, help="Mirror source port (1-6).")
     ],
     ingress: Annotated[
         ToggleOption | None, typer.Option("--ingress", help="Set ingress mirroring on or off.")
@@ -1154,7 +1148,7 @@ def forwarding_configure_mirroring(
         ToggleOption | None, typer.Option("--egress", help="Set egress mirroring on or off.")
     ] = None,
     target_port: Annotated[
-        int | None, typer.Option("--target-port", min=1, max=5, help="Ethernet mirror target.")
+        int | None, typer.Option("--target-port", min=1, max=6, help="Mirror target port.")
     ] = None,
     no_target: Annotated[
         bool, typer.Option("--no-target", help="Clear the mirror target.")
@@ -1297,7 +1291,7 @@ def acl_list(ctx: typer.Context) -> None:
 def acl_add(
     ctx: typer.Context,
     ingress_port: Annotated[
-        list[int], typer.Option("--ingress-port", min=1, max=5, help="Ingress port (repeatable).")
+        list[int], typer.Option("--ingress-port", min=1, max=6, help="Ingress port (repeatable).")
     ],
     source_mac: Annotated[str | None, typer.Option("--source-mac")] = None,
     source_mac_mask: Annotated[str, typer.Option("--source-mac-mask")] = "ff:ff:ff:ff:ff:ff",
@@ -1463,7 +1457,7 @@ def host_add(
     vlan_id: Annotated[int, typer.Option("--vlan", min=1, max=4095)],
     port: Annotated[
         list[int] | None,
-        typer.Option("--port", min=1, max=5, help="Target Ethernet port (repeatable)."),
+        typer.Option("--port", min=1, max=6, help="Target port (repeatable)."),
     ] = None,
     drop: Annotated[bool, typer.Option("--drop")] = False,
     mirror: Annotated[bool, typer.Option("--mirror")] = False,
@@ -1589,9 +1583,7 @@ def rstp_show(ctx: typer.Context) -> None:
 @rstp_app.command("configure")
 def rstp_configure(
     ctx: typer.Context,
-    number: Annotated[
-        int, typer.Argument(min=1, max=5, help="Ethernet port number to configure (1-5).")
-    ],
+    number: Annotated[int, typer.Argument(min=1, max=6, help="Port number to configure (1-6).")],
     state: Annotated[
         PortStateOption, typer.Option("--state", help="Set RSTP enabled or disabled.")
     ],
@@ -1909,9 +1901,7 @@ def vlan_ports(ctx: typer.Context) -> None:
 @vlan_app.command("configure-port")
 def vlan_configure_port(
     ctx: typer.Context,
-    number: Annotated[
-        int, typer.Argument(min=1, max=5, help="Ethernet port number to configure (1-5).")
-    ],
+    number: Annotated[int, typer.Argument(min=1, max=6, help="Port number to configure (1-6).")],
     mode: Annotated[VlanMode | None, typer.Option("--mode")] = None,
     receive: Annotated[VlanReceiveMode | None, typer.Option("--receive")] = None,
     default_vlan_id: Annotated[
@@ -1922,7 +1912,7 @@ def vlan_configure_port(
     ] = None,
     egress: Annotated[VlanEgressMode | None, typer.Option("--egress")] = None,
 ) -> None:
-    """Set and verify one Ethernet port's VLAN policy without prompting."""
+    """Set and verify one port's VLAN policy without prompting."""
 
     if all(value is None for value in (mode, receive, default_vlan_id, force_vlan_id, egress)):
         raise typer.BadParameter("At least one VLAN policy option is required")
@@ -2018,7 +2008,7 @@ def vlan_set(
         list[str] | None,
         typer.Option(
             "--port-mode",
-            help="Ethernet membership as PORT=MODE; repeat for ports 1-5.",
+            help="Membership as PORT=MODE; repeat for ports 1-6.",
         ),
     ] = None,
 ) -> None:
@@ -2233,8 +2223,8 @@ def _parse_vlan_port_modes(values: list[str]) -> dict[int, VlanMembershipMode]:
             raise typer.BadParameter(
                 f"--port-mode must be PORT=MODE with MODE one of: {choices}"
             ) from exc
-        if not separator or number not in range(1, 6):
-            raise typer.BadParameter("--port-mode port must be between 1 and 5")
+        if not separator or number not in range(1, 7):
+            raise typer.BadParameter("--port-mode port must be between 1 and 6")
         if number in parsed:
             raise typer.BadParameter(f"--port-mode repeats port {number}")
         parsed[number] = mode
