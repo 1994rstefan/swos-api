@@ -34,7 +34,7 @@ def pytest_addoption(parser: pytest.Parser) -> None:
         "--run-high-risk-tables",
         action="store_true",
         default=False,
-        help=("Allow high-risk ACL, VLAN, RSTP bridge, forwarding-matrix, and mirroring tests."),
+        help="Allow high-risk ACL, VLAN, IGMP, RSTP bridge, forwarding-matrix and mirroring tests.",
     )
 
 

@@ -1,21 +1,9 @@
-import os
-
 import pytest
-from swos_core import DeviceConnection, PluginRegistry
-from swos_core.safety import FirmwareSafetyPolicy
+from swos_core import SwOSDevice
 
 
 @pytest.mark.integration
-def test_rb260gs_219_vlan_configuration() -> None:
-    connection = DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
-    )
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
-
+def test_rb260gs_vlan_configuration(device: SwOSDevice) -> None:
     ports = device.get_port_vlans()
     vlans = device.get_vlans()
 

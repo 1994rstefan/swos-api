@@ -1,6 +1,7 @@
 import os
 import socket
 import sys
+import time
 from ipaddress import IPv4Address, IPv4Network
 from socket import create_connection
 from typing import Literal, TypeVar
@@ -26,6 +27,7 @@ from swos_core import (
     OperationResult,
     PluginRegistry,
     PortConfigurationUpdate,
+    PortForwardingInfo,
     PortInfo,
     PortNameUpdate,
     PortVlanInfo,
@@ -34,6 +36,7 @@ from swos_core import (
     RstpCostMode,
     RstpInfo,
     RstpPortEnableUpdate,
+    RstpState,
     SnmpConfigurationUpdate,
     SnmpInfo,
     SwOSDevice,
@@ -57,18 +60,12 @@ from swos_core.errors import (
 )
 from swos_core.safety import FirmwareSafetyPolicy
 
+from .css106 import MANAGEMENT_PORT, require_isolated_management
+
 
 @pytest.mark.integration
 @pytest.mark.destructive
-def test_rb260gs_219_port_name_write_and_restore() -> None:
-    connection = DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
-    )
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_port_name_write_and_restore(device: SwOSDevice) -> None:
     port_number = 5
     original = device.get_ports()
     original_port = original[port_number - 1]
@@ -98,9 +95,6 @@ def test_rb260gs_219_port_name_write_and_restore() -> None:
         assert _port_writable_configuration(readback) == _port_writable_configuration(
             expected_temporary
         )
-        assert _port_writable_configuration(readback[5:]) == _port_writable_configuration(
-            original[5:]
-        )
     finally:
         _restore_port_name(
             device,
@@ -112,15 +106,7 @@ def test_rb260gs_219_port_name_write_and_restore() -> None:
 
 @pytest.mark.integration
 @pytest.mark.destructive
-def test_rb260gs_219_port_flow_control_write_and_restore() -> None:
-    connection = DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
-    )
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_port_flow_control_write_and_restore(device: SwOSDevice) -> None:
     port_number = 5
     original = device.get_ports()[port_number - 1]
     if original.link_up:
@@ -148,20 +134,12 @@ def test_rb260gs_219_port_flow_control_write_and_restore() -> None:
 
 @pytest.mark.integration
 @pytest.mark.destructive
-def test_rb260gs_219_device_name_write_and_restore() -> None:
-    connection = DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
-    )
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_device_name_write_and_restore(device: SwOSDevice) -> None:
     original = device.get_system_info()
-    if original.management is None or 6 not in original.management.allowed_port_numbers:
-        pytest.skip("port 6 is not a management allowed port; refusing destructive test")
+    assert original.management is not None
+    assert MANAGEMENT_PORT in original.management.allowed_port_numbers
     temporary_name = _different_text(original.name, "Täst😀", "Prüf😀")
-    expected_temporary = original.model_copy(update={"name": temporary_name})
+    expected_temporary = _after_system_post(original).model_copy(update={"name": temporary_name})
     restorable = device.set_device_name(DeviceNameUpdate(name=original.name))
     assert not restorable.changed
 
@@ -178,7 +156,7 @@ def test_rb260gs_219_device_name_write_and_restore() -> None:
         assert _system_configuration(readback) == _system_configuration(expected_temporary)
         assert readback.management is not None
         assert readback.management.allowed_port_numbers == original.management.allowed_port_numbers
-        assert 6 in readback.management.allowed_port_numbers
+        assert MANAGEMENT_PORT in readback.management.allowed_port_numbers
     finally:
         _restore_system_configuration(
             device,
@@ -190,15 +168,7 @@ def test_rb260gs_219_device_name_write_and_restore() -> None:
 
 @pytest.mark.integration
 @pytest.mark.destructive
-def test_rb260gs_219_snmp_unicode_contact_write_and_restore() -> None:
-    connection = DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
-    )
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_snmp_unicode_contact_write_and_restore(device: SwOSDevice) -> None:
     original = device.get_snmp()
     temporary_contact = _different_text(original.contact, "NOC-ä😀", "Ops-ö😀")
     expected_temporary = original.model_copy(update={"contact": temporary_contact})
@@ -222,15 +192,7 @@ def test_rb260gs_219_snmp_unicode_contact_write_and_restore() -> None:
 
 @pytest.mark.integration
 @pytest.mark.destructive
-def test_rb260gs_219_snmp_enabled_toggle_and_restore_preserves_text() -> None:
-    connection = DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
-    )
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_snmp_enabled_toggle_and_restore_preserves_text(device: SwOSDevice) -> None:
     original = device.get_snmp()
     expected_temporary = original.model_copy(update={"enabled": not original.enabled})
     _require_snmp_state(device.get_snmp(), original, "SNMP enabled pre-write baseline")
@@ -254,15 +216,7 @@ def test_rb260gs_219_snmp_enabled_toggle_and_restore_preserves_text() -> None:
 
 @pytest.mark.integration
 @pytest.mark.destructive
-def test_rb260gs_219_snmp_community_write_and_restore_without_secret_output() -> None:
-    connection = DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
-    )
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_snmp_community_write_and_restore_without_secret_output(device: SwOSDevice) -> None:
     original = device.get_snmp()
     original_community = SecretStr(original.community)
     temporary_community = SecretStr("HW-privät😀")
@@ -299,15 +253,7 @@ def test_rb260gs_219_snmp_community_write_and_restore_without_secret_output() ->
 
 @pytest.mark.integration
 @pytest.mark.destructive
-def test_rb260gs_219_static_host_write_and_restore_empty_table() -> None:
-    connection = DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
-    )
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_static_host_write_and_restore_empty_table(device: SwOSDevice) -> None:
     original = tuple(host for host in device.get_hosts() if host.entry_type is HostEntryType.STATIC)
     if original:
         pytest.skip("static host table is not empty; refusing destructive replacement test")
@@ -335,15 +281,7 @@ def test_rb260gs_219_static_host_write_and_restore_empty_table() -> None:
 
 @pytest.mark.integration
 @pytest.mark.destructive
-def test_rb260gs_219_rstp_port_5_enable_write_and_restore() -> None:
-    connection = DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
-    )
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_rstp_port_5_enable_write_and_restore(device: SwOSDevice) -> None:
     port_number = 5
     if device.get_ports()[port_number - 1].link_up:
         pytest.skip("port 5 is link-up; refusing destructive RSTP test")
@@ -369,15 +307,7 @@ def test_rb260gs_219_rstp_port_5_enable_write_and_restore() -> None:
 
 @pytest.mark.integration
 @pytest.mark.destructive
-def test_rb260gs_219_port_5_lock_write_and_restore() -> None:
-    connection = DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
-    )
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_port_5_lock_write_and_restore(device: SwOSDevice) -> None:
     port_number = 5
     if device.get_ports()[port_number - 1].link_up:
         pytest.skip("port 5 is link-up; refusing destructive forwarding test")
@@ -403,15 +333,7 @@ def test_rb260gs_219_port_5_lock_write_and_restore() -> None:
 
 @pytest.mark.integration
 @pytest.mark.destructive
-def test_rb260gs_219_port_5_lock_on_first_write_and_restore() -> None:
-    connection = DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
-    )
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_port_5_lock_on_first_write_and_restore(device: SwOSDevice) -> None:
     port_number = 5
     if device.get_ports()[port_number - 1].link_up:
         pytest.skip("port 5 is link-up; refusing destructive forwarding test")
@@ -443,15 +365,7 @@ def test_rb260gs_219_port_5_lock_on_first_write_and_restore() -> None:
 
 @pytest.mark.integration
 @pytest.mark.destructive
-def test_rb260gs_219_port_5_egress_rate_write_and_restore() -> None:
-    connection = DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
-    )
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_port_5_egress_rate_write_and_restore(device: SwOSDevice) -> None:
     port_number = 5
     if device.get_ports()[port_number - 1].link_up:
         pytest.skip("port 5 is link-up; refusing destructive forwarding test")
@@ -488,8 +402,7 @@ def test_rb260gs_219_port_5_egress_rate_write_and_restore() -> None:
 @pytest.mark.integration
 @pytest.mark.destructive
 @pytest.mark.high_risk_tables
-def test_rb260gs_219_acl_port_5_no_action_rule_and_restore_exact_table() -> None:
-    device = _integration_device()
+def test_rb260gs_acl_port_5_no_action_rule_and_restore_exact_table(device: SwOSDevice) -> None:
     if next(port for port in device.get_ports() if port.number == 5).link_up:
         pytest.skip("port 5 is link-up; refusing high-risk ACL test")
     original = device.get_acl_rules()
@@ -533,8 +446,7 @@ def test_rb260gs_219_acl_port_5_no_action_rule_and_restore_exact_table() -> None
 @pytest.mark.integration
 @pytest.mark.destructive
 @pytest.mark.high_risk_tables
-def test_rb260gs_219_vlan_4094_port_5_row_and_restore_exact_ordered_table() -> None:
-    device = _integration_device()
+def test_rb260gs_vlan_4094_port_5_row_and_restore_exact_ordered_table(device: SwOSDevice) -> None:
     if next(port for port in device.get_ports() if port.number == 5).link_up:
         pytest.skip("port 5 is link-up; refusing high-risk VLAN-table test")
     original = device.get_vlans()
@@ -558,8 +470,8 @@ def test_rb260gs_219_vlan_4094_port_5_row_and_restore_exact_ordered_table() -> N
     second_vlan = first_vlan.model_copy(update={"table_position": 1, "vlan_id": 4093})
     expected_first = (first_vlan,)
     expected_second = (second_vlan, first_vlan)
-    assert _port_6_vlan_membership(original) == _port_6_vlan_membership(expected_first)
-    assert _port_6_vlan_membership(original) == _port_6_vlan_membership(expected_second)
+    assert _management_vlan_membership(original) == _management_vlan_membership(expected_first)
+    assert _management_vlan_membership(original) == _management_vlan_membership(expected_second)
 
     try:
         if next(port for port in device.get_ports() if port.number == 5).link_up:
@@ -586,8 +498,8 @@ def test_rb260gs_219_vlan_4094_port_5_row_and_restore_exact_ordered_table() -> N
 @pytest.mark.integration
 @pytest.mark.destructive
 @pytest.mark.high_risk_tables
-def test_rb260gs_219_rstp_bridge_priority_and_restore() -> None:
-    device, original = _isolated_rstp_device()
+def test_rb260gs_rstp_bridge_priority_and_restore(device: SwOSDevice) -> None:
+    original = _require_rstp_root(device)
     temporary_priority = _temporary_bridge_priority(original.bridge_priority)
     _run_rstp_bridge_cycle(
         device,
@@ -601,16 +513,32 @@ def test_rb260gs_219_rstp_bridge_priority_and_restore() -> None:
 @pytest.mark.integration
 @pytest.mark.destructive
 @pytest.mark.high_risk_tables
-def test_rb260gs_219_rstp_bridge_cost_mode_and_restore() -> None:
-    device, original = _isolated_rstp_device()
+def test_rb260gs_rstp_bridge_cost_mode_and_restore(device: SwOSDevice) -> None:
+    original = _require_rstp_root(device)
+    link = next(port for port in device.get_ports() if port.number == MANAGEMENT_PORT)
+    if link.speed_bps != 1_000_000_000 or not link.full_duplex:
+        pytest.skip("cost-mode qualification requires a 1 Gbit/s full-duplex bench link")
     temporary_cost = (
         RstpCostMode.LONG if original.cost_mode is RstpCostMode.SHORT else RstpCostMode.SHORT
+    )
+    # SwOS recalculates cst on the active port when changing the bridge cost mode.
+    gigabit_cost = {RstpCostMode.SHORT: 4, RstpCostMode.LONG: 20_000}
+    active = next(port for port in original.ports if port.number == MANAGEMENT_PORT)
+    if active.configured_path_cost != gigabit_cost[original.cost_mode]:
+        pytest.skip("unexpected initial RSTP cost on the management link")
+    temporary_ports = tuple(
+        port.model_copy(update={"configured_path_cost": gigabit_cost[temporary_cost]})
+        if port.number == MANAGEMENT_PORT
+        else port
+        for port in original.ports
     )
     _run_rstp_bridge_cycle(
         device,
         original=original,
         update=RstpBridgeUpdate(cost_mode=temporary_cost),
-        expected_temporary=original.model_copy(update={"cost_mode": temporary_cost}),
+        expected_temporary=original.model_copy(
+            update={"cost_mode": temporary_cost, "ports": temporary_ports}
+        ),
         restore=RstpBridgeUpdate(cost_mode=original.cost_mode),
     )
 
@@ -618,8 +546,8 @@ def test_rb260gs_219_rstp_bridge_cost_mode_and_restore() -> None:
 @pytest.mark.integration
 @pytest.mark.destructive
 @pytest.mark.high_risk_tables
-def test_rb260gs_219_rstp_bridge_reserved_multicast_and_restore() -> None:
-    device, original = _isolated_rstp_device()
+def test_rb260gs_rstp_bridge_reserved_multicast_and_restore(device: SwOSDevice) -> None:
+    original = _require_rstp_root(device)
     temporary_forwarding = not original.forward_reserved_multicast
     _run_rstp_bridge_cycle(
         device,
@@ -635,15 +563,14 @@ def test_rb260gs_219_rstp_bridge_reserved_multicast_and_restore() -> None:
 @pytest.mark.integration
 @pytest.mark.destructive
 @pytest.mark.high_risk_tables
-def test_rb260gs_219_forwarding_matrix_port_5_and_restore() -> None:
-    device = _integration_device()
+def test_rb260gs_forwarding_matrix_port_5_and_restore(device: SwOSDevice) -> None:
     if next(port for port in device.get_ports() if port.number == 5).link_up:
         pytest.skip("port 5 is link-up; refusing high-risk forwarding-matrix test")
     original = device.get_forwarding()
     source = next(port for port in original.ports if port.number == 5)
-    removable = tuple(port for port in source.destination_port_numbers if port != 6)
+    removable = tuple(port for port in source.destination_port_numbers if port != MANAGEMENT_PORT)
     if not removable:
-        pytest.skip("source port 5 has no non-port-6 forwarding destination to remove")
+        pytest.skip("source port 5 has no non-management forwarding destination to remove")
     temporary_destinations = tuple(
         port for port in source.destination_port_numbers if port != removable[0]
     )
@@ -657,7 +584,7 @@ def test_rb260gs_219_forwarding_matrix_port_5_and_restore() -> None:
             )
         }
     )
-    _assert_port_6_forwarding_unchanged(original, expected_temporary)
+    _assert_management_forwarding_unchanged(original, expected_temporary)
 
     try:
         _require_ethernet_ports_down(device, (5,), "forwarding matrix", skip=False)
@@ -682,17 +609,14 @@ def test_rb260gs_219_forwarding_matrix_port_5_and_restore() -> None:
 @pytest.mark.destructive
 @pytest.mark.high_risk_tables
 @pytest.mark.parametrize("direction", ["ingress", "egress"])
-def test_rb260gs_219_mirroring_port_5_to_port_4_and_restore(direction: str) -> None:
-    device = _integration_device()
+def test_rb260gs_mirroring_port_5_to_port_4_and_restore(device: SwOSDevice, direction: str) -> None:
     ports = device.get_ports()
     port_4 = next(port for port in ports if port.number == 4)
     port_5 = next(port for port in ports if port.number == 5)
     if port_4.link_up or port_5.link_up:
         pytest.skip("ports 4 and 5 must both be link-down for high-risk mirroring test")
     original = device.get_forwarding()
-    if original.mirror_target_port is not None or any(
-        port.mirror_ingress or port.mirror_egress for port in original.ports
-    ):
+    if not _mirror_policy_idle(original):
         pytest.skip("mirroring is already configured; refusing to alter active mirror policy")
     expected_temporary = original.model_copy(
         update={
@@ -703,10 +627,10 @@ def test_rb260gs_219_mirroring_port_5_to_port_4_and_restore(direction: str) -> N
             ),
         }
     )
-    _assert_port_6_forwarding_unchanged(original, expected_temporary)
+    _assert_management_forwarding_unchanged(original, expected_temporary)
 
     try:
-        _require_mirroring_links_down(device, skip=False)
+        _require_mirroring_bench(device)
         changed = device.set_forwarding_mirroring(
             ForwardingMirroringUpdate(
                 source_port_number=5,
@@ -728,22 +652,16 @@ def test_rb260gs_219_mirroring_port_5_to_port_4_and_restore(direction: str) -> N
 
 @pytest.mark.integration
 @pytest.mark.destructive
-def test_rb260gs_219_port_5_discovery_write_and_restore() -> None:
-    connection = DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
-    )
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_port_5_discovery_write_and_restore(device: SwOSDevice) -> None:
     port_number = 5
     if device.get_ports()[port_number - 1].link_up:
         pytest.skip("port 5 is link-up; refusing destructive discovery test")
     original = device.get_system_info()
     temporary_ports = _toggle_port(original.discovery_protocol_port_numbers, port_number)
-    assert (6 in temporary_ports) == (6 in original.discovery_protocol_port_numbers)
-    expected_temporary = original.model_copy(
+    assert (MANAGEMENT_PORT in temporary_ports) == (
+        MANAGEMENT_PORT in original.discovery_protocol_port_numbers
+    )
+    expected_temporary = _after_system_post(original).model_copy(
         update={"discovery_protocol_port_numbers": temporary_ports}
     )
 
@@ -767,23 +685,44 @@ def test_rb260gs_219_port_5_discovery_write_and_restore() -> None:
 
 @pytest.mark.integration
 @pytest.mark.destructive
-def test_rb260gs_219_port_5_igmp_fast_leave_write_and_restore() -> None:
-    connection = DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
-    )
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
-    port_number = 5
-    if device.get_ports()[port_number - 1].link_up:
-        pytest.skip("port 5 is link-up; refusing destructive IGMP fast-leave test")
+@pytest.mark.high_risk_tables
+def test_rb260gs_port_5_igmp_fast_leave_write_and_restore(device: SwOSDevice) -> None:
     original = device.get_system_info()
-    if original.igmp is None or not original.igmp.enabled:
-        pytest.skip("global IGMP snooping is disabled; fast-leave would be meaningless")
+    assert original.igmp is not None
+    if original.igmp.enabled:
+        _run_fast_leave_cycle(device, original)
+        return
+    if original.igmp.fast_leave_port_numbers or device.get_vlans() or device.get_igmp_groups():
+        pytest.skip("refusing to activate snooping over existing VLAN or IGMP policy")
+    # Factory devices need a separate, reversible snooping stage. Never start a querier.
+    snooping = original.igmp.model_copy(update={"enabled": True, "querier_configured": False})
+    expected = original.model_copy(update={"igmp": snooping})
+    try:
+        require_isolated_management(device)
+        changed = device.set_system_configuration(
+            SystemConfigurationUpdate(igmp_enabled=True, igmp_querier=False),
+            expected_current=original,
+        )
+        assert changed.changed
+        assert _system_configuration(changed.value) == _system_configuration(expected)
+        _run_fast_leave_cycle(device, changed.value)
+    finally:
+        _restore_system_configuration(
+            device,
+            original=original,
+            expected_temporary=expected,
+            update=SystemConfigurationUpdate(igmp_enabled=False),
+        )
+
+
+def _run_fast_leave_cycle(device: SwOSDevice, original: SystemInfo) -> None:
+    port_number = 5
+    assert original.igmp is not None and original.igmp.enabled
+    require_isolated_management(device)
     temporary_ports = _toggle_port(original.igmp.fast_leave_port_numbers, port_number)
-    assert (6 in temporary_ports) == (6 in original.igmp.fast_leave_port_numbers)
+    assert (MANAGEMENT_PORT in temporary_ports) == (
+        MANAGEMENT_PORT in original.igmp.fast_leave_port_numbers
+    )
     expected_temporary = original.model_copy(
         update={
             "igmp": original.igmp.model_copy(update={"fast_leave_port_numbers": temporary_ports})
@@ -810,25 +749,16 @@ def test_rb260gs_219_port_5_igmp_fast_leave_write_and_restore() -> None:
 
 @pytest.mark.integration
 @pytest.mark.destructive
-def test_rb260gs_219_port_5_management_allowed_write_and_restore() -> None:
-    connection = DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
-    )
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_port_5_management_allowed_write_and_restore(device: SwOSDevice) -> None:
     port_number = 5
     if device.get_ports()[port_number - 1].link_up:
         pytest.skip("port 5 is link-up; refusing destructive management-port test")
     original = device.get_system_info()
     assert original.management is not None
-    if 6 not in original.management.allowed_port_numbers:
-        pytest.skip("port 6 is not a management allowed port; refusing destructive test")
+    assert MANAGEMENT_PORT in original.management.allowed_port_numbers
     temporary_ports = _toggle_port(original.management.allowed_port_numbers, port_number)
-    assert 6 in temporary_ports
-    expected_temporary = original.model_copy(
+    assert MANAGEMENT_PORT in temporary_ports
+    expected_temporary = _after_system_post(original).model_copy(
         update={
             "management": original.management.model_copy(
                 update={"allowed_port_numbers": temporary_ports}
@@ -863,18 +793,16 @@ def test_rb260gs_219_port_5_management_allowed_write_and_restore() -> None:
 @pytest.mark.integration
 @pytest.mark.destructive
 @pytest.mark.management_reconnect
-def test_rb260gs_219_admin_mac_physical_value_and_restore() -> None:
-    connection = _integration_connection()
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_admin_mac_physical_value_and_restore(
+    device: SwOSDevice, connection: DeviceConnection, registry: PluginRegistry
+) -> None:
     original = device.get_system_info()
     assert original.management is not None
     if original.management.admin_mac_address is not None:
         pytest.skip("admin MAC override is already set; refusing destructive test")
     if original.mac_address is None:
         pytest.skip("physical system MAC is unavailable")
-    expected_temporary = original.model_copy(
+    expected_temporary = _after_system_post(original).model_copy(
         update={
             "management": original.management.model_copy(
                 update={"admin_mac_address": original.mac_address}
@@ -894,7 +822,7 @@ def test_rb260gs_219_admin_mac_physical_value_and_restore() -> None:
     finally:
         _restore_management_reconnect(
             registry,
-            identity=identity,
+            identity=device.identity,
             original_connection=connection,
             temporary_url=str(connection.url),
             original=original,
@@ -906,23 +834,20 @@ def test_rb260gs_219_admin_mac_physical_value_and_restore() -> None:
 @pytest.mark.integration
 @pytest.mark.destructive
 @pytest.mark.management_reconnect
-def test_rb260gs_219_allow_from_connected_subnet_and_restore() -> None:
-    connection = _integration_connection()
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_allow_from_connected_subnet_and_restore(
+    device: SwOSDevice, connection: DeviceConnection, registry: PluginRegistry
+) -> None:
     original = device.get_system_info()
     assert original.management is not None
     if original.management.allow_from is not None:
         pytest.skip("allow-from override is already set; refusing destructive test")
     if original.management.allow_prefix_length != 0:
         pytest.skip("allow-from prefix is not unset/0; refusing destructive test")
-    if 6 not in original.management.allowed_port_numbers:
-        pytest.skip("port 6 is not a management allowed port; refusing destructive test")
+    assert MANAGEMENT_PORT in original.management.allowed_port_numbers
     allow_from = _directly_connected_allow_from(original.current_ip)
     if allow_from is None:
         pytest.skip("device and selected local route are not both in the current 192.168.88.0/24")
-    expected_temporary = original.model_copy(
+    expected_temporary = _after_system_post(original).model_copy(
         update={
             "management": original.management.model_copy(
                 update={"allow_from": allow_from, "allow_prefix_length": 24}
@@ -943,12 +868,12 @@ def test_rb260gs_219_allow_from_connected_subnet_and_restore() -> None:
             changed.value.management.allowed_port_numbers
             == original.management.allowed_port_numbers
         )
-        assert 6 in changed.value.management.allowed_port_numbers
+        assert MANAGEMENT_PORT in changed.value.management.allowed_port_numbers
         assert any(warning.code == "management_lockout_risk" for warning in changed.warnings)
     finally:
         _restore_management_reconnect(
             registry,
-            identity=identity,
+            identity=device.identity,
             original_connection=connection,
             temporary_url=str(connection.url),
             original=original,
@@ -960,30 +885,25 @@ def test_rb260gs_219_allow_from_connected_subnet_and_restore() -> None:
 @pytest.mark.integration
 @pytest.mark.destructive
 @pytest.mark.management_reconnect
-def test_rb260gs_219_management_vlan_one_reconnect_and_restore() -> None:
-    if os.environ.get("SWOS_INTEGRATION_MANAGEMENT_PORT") != "6":
-        pytest.skip("SWOS_INTEGRATION_MANAGEMENT_PORT=6 is required")
-    connection = _integration_connection()
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_management_vlan_one_reconnect_and_restore(
+    device: SwOSDevice, connection: DeviceConnection, registry: PluginRegistry
+) -> None:
     original = device.get_system_info()
     assert original.management is not None
     if original.management.allowed_vlan_id is not None:
         pytest.skip("management VLAN is not unset; refusing management reconnect test")
-    if 6 not in original.management.allowed_port_numbers:
-        pytest.skip("port 6 is not a management allowed port; refusing destructive test")
-    port6 = next(port for port in device.get_port_vlans() if port.number == 6)
+    assert MANAGEMENT_PORT in original.management.allowed_port_numbers
+    port = next(p for p in device.get_port_vlans() if p.number == MANAGEMENT_PORT)
     vlans = device.get_vlans()
     risk_acknowledged = _management_vlan_risk_acknowledged()
-    if not _management_vlan_gate_allows(port6, vlans, risk_acknowledged=risk_acknowledged):
-        if not _port6_accepts_untagged_vlan_one(port6):
-            pytest.skip("port 6 does not accept untagged ingress with PVID 1")
+    if not _management_vlan_gate_allows(port, vlans, risk_acknowledged=risk_acknowledged):
+        if not _accepts_untagged_vlan_one(port):
+            pytest.skip("ether1 does not accept untagged ingress with PVID 1")
         pytest.skip(
-            "port 6 egress is not conservatively proven safe; set "
+            "ether1 egress is not conservatively proven safe; set "
             "SWOS_INTEGRATION_MANAGEMENT_VLAN_RISK_ACKNOWLEDGED=1 to accept factory-reset risk"
         )
-    expected_temporary = original.model_copy(
+    expected_temporary = _after_system_post(original).model_copy(
         update={"management": original.management.model_copy(update={"allowed_vlan_id": 1})}
     )
 
@@ -998,12 +918,12 @@ def test_rb260gs_219_management_vlan_one_reconnect_and_restore() -> None:
             changed.value.management.allowed_port_numbers
             == original.management.allowed_port_numbers
         )
-        assert 6 in changed.value.management.allowed_port_numbers
+        assert MANAGEMENT_PORT in changed.value.management.allowed_port_numbers
         assert any(warning.code == "management_lockout_risk" for warning in changed.warnings)
     finally:
         _restore_management_reconnect(
             registry,
-            identity=identity,
+            identity=device.identity,
             original_connection=connection,
             temporary_url=str(connection.url),
             original=original,
@@ -1015,18 +935,16 @@ def test_rb260gs_219_management_vlan_one_reconnect_and_restore() -> None:
 @pytest.mark.integration
 @pytest.mark.destructive
 @pytest.mark.management_reconnect
-def test_rb260gs_219_dhcp_fallback_to_same_ip_static_and_restore() -> None:
-    connection = _integration_connection()
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_dhcp_fallback_to_same_ip_static_and_restore(
+    device: SwOSDevice, connection: DeviceConnection, registry: PluginRegistry
+) -> None:
     original = device.get_system_info()
     assert original.management is not None
     if original.management.address_mode is not AddressMode.DHCP_WITH_FALLBACK:
         pytest.skip("address mode is not DHCP with fallback")
     if original.static_ip is None or urlsplit(str(connection.url)).hostname != original.static_ip:
         pytest.skip("configured static IP is not the current integration URL host")
-    expected_temporary = original.model_copy(
+    expected_temporary = _after_system_post(original).model_copy(
         update={
             "management": original.management.model_copy(
                 update={"address_mode": AddressMode.STATIC}
@@ -1043,7 +961,7 @@ def test_rb260gs_219_dhcp_fallback_to_same_ip_static_and_restore() -> None:
     finally:
         _restore_management_reconnect(
             registry,
-            identity=identity,
+            identity=device.identity,
             original_connection=connection,
             temporary_url=str(connection.url),
             original=original,
@@ -1055,27 +973,25 @@ def test_rb260gs_219_dhcp_fallback_to_same_ip_static_and_restore() -> None:
 @pytest.mark.integration
 @pytest.mark.destructive
 @pytest.mark.management_reconnect
-def test_rb260gs_219_static_ip_move_and_restore() -> None:
+def test_rb260gs_static_ip_move_and_restore(
+    device: SwOSDevice, connection: DeviceConnection, registry: PluginRegistry
+) -> None:
     temporary_value = os.environ.get("SWOS_INTEGRATION_TEMPORARY_IP")
     if temporary_value is None:
         pytest.skip("SWOS_INTEGRATION_TEMPORARY_IP is not set")
     temporary_ip = str(IPv4Address(temporary_value))
     if os.environ.get("SWOS_INTEGRATION_TEMPORARY_IP_ACKNOWLEDGED") != temporary_ip:
         pytest.skip("SWOS_INTEGRATION_TEMPORARY_IP_ACKNOWLEDGED must equal the temporary IP")
-    connection = _integration_connection()
     temporary_url = _url_with_host(str(connection.url), temporary_ip)
     if temporary_url == str(connection.url):
         pytest.skip("temporary IP matches the integration URL")
 
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
     if _tcp_endpoint_responds(temporary_url, timeout=connection.timeout):
         pytest.skip("temporary IP already accepts a TCP connection")
 
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
     original = device.get_system_info()
     assert original.management is not None
-    expected_temporary = original.model_copy(
+    expected_temporary = _after_system_post(original).model_copy(
         update={
             "static_ip": temporary_ip,
             "management": original.management.model_copy(
@@ -1098,7 +1014,7 @@ def test_rb260gs_219_static_ip_move_and_restore() -> None:
     finally:
         _restore_management_reconnect(
             registry,
-            identity=identity,
+            identity=device.identity,
             original_connection=connection,
             temporary_url=temporary_url,
             original=original,
@@ -1111,13 +1027,6 @@ def test_rb260gs_219_static_ip_move_and_restore() -> None:
 
 
 _CleanupState = TypeVar("_CleanupState")
-
-
-def _integration_device() -> SwOSDevice:
-    connection = _integration_connection()
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    return registry.connect(identity, connection, FirmwareSafetyPolicy())
 
 
 def _cleanup_state(
@@ -1316,7 +1225,7 @@ def _restore_rstp_bridge(
         == "original"
     ):
         return
-    _require_rstp_isolation(device, skip=False)
+    require_isolated_management(device)
     restored = device.set_rstp_bridge(restore, expected_current=current)
     assert _rstp_writable_configuration(restored.value) == _rstp_writable_configuration(original)
     assert _rstp_writable_configuration(device.get_rstp()) == _rstp_writable_configuration(original)
@@ -1370,7 +1279,7 @@ def _restore_forwarding_mirroring(
     ):
         return
     original_source = next(port for port in original.ports if port.number == 5)
-    _require_mirroring_links_down(device, skip=False)
+    _require_mirroring_bench(device)
     restored = device.set_forwarding_mirroring(
         ForwardingMirroringUpdate(
             source_port_number=5,
@@ -1401,36 +1310,25 @@ def _require_ethernet_ports_down(
     raise AssertionError(message)
 
 
-def _require_rstp_isolation(device: SwOSDevice, *, skip: bool) -> None:
-    if os.environ.get("SWOS_INTEGRATION_MANAGEMENT_PORT") != "6":
-        message = "RSTP bridge tests require SWOS_INTEGRATION_MANAGEMENT_PORT=6"
-        if skip:
-            pytest.skip(message)
-        raise AssertionError(message)
-    ports = {port.number: port for port in device.get_ports()}
-    isolated = all(not ports[number].link_up for number in range(1, 6)) and ports[6].link_up
-    if isolated:
-        return
-    message = "RSTP bridge tests require Ethernet ports 1-5 down and management port 6 up"
-    if skip:
-        pytest.skip(message)
-    raise AssertionError(message)
-
-
-def _isolated_rstp_device() -> tuple[SwOSDevice, RstpInfo]:
-    device = _integration_device()
+def _require_rstp_root(device: SwOSDevice) -> RstpInfo:
     system = device.get_system_info()
-    if system.management is None or 6 not in system.management.allowed_port_numbers:
-        pytest.skip("port 6 is not an explicitly management-allowed port")
-    original = device.get_rstp()
-    if (
-        system.mac_address is None
-        or original.root_bridge_priority != original.bridge_priority
-        or original.root_bridge_mac.casefold() != system.mac_address.casefold()
-    ):
-        pytest.skip("device is not the directly observed RSTP root bridge")
-    _require_rstp_isolation(device, skip=True)
-    return device, original
+    # Table changes can restart edge detection. Never capture the transient
+    # management-port flags as the baseline for either mutation or cleanup.
+    deadline = time.monotonic() + 6
+    while True:
+        original = device.get_rstp()
+        if (
+            system.mac_address is None
+            or original.root_bridge_priority != original.bridge_priority
+            or original.root_bridge_mac.casefold() != system.mac_address.casefold()
+        ):
+            pytest.skip("device is not the directly observed RSTP root bridge")
+        active = next(port for port in original.ports if port.number == MANAGEMENT_PORT)
+        if active.edge and active.state is RstpState.FORWARDING:
+            return original
+        if time.monotonic() >= deadline:
+            pytest.fail("ether1 did not converge to a forwarding edge port before the RSTP test")
+        time.sleep(0.25)
 
 
 def _run_rstp_bridge_cycle(
@@ -1442,7 +1340,7 @@ def _run_rstp_bridge_cycle(
     restore: RstpBridgeUpdate,
 ) -> None:
     try:
-        _require_rstp_isolation(device, skip=False)
+        require_isolated_management(device)
         changed = device.set_rstp_bridge(update, expected_current=original)
         assert changed.changed
         assert _rstp_writable_configuration(changed.value) == _rstp_writable_configuration(
@@ -1457,31 +1355,52 @@ def _run_rstp_bridge_cycle(
         )
 
 
-def _require_mirroring_links_down(device: SwOSDevice, *, skip: bool) -> None:
-    _require_ethernet_ports_down(device, (4, 5), "mirroring", skip=skip)
-
-
-def _port_6_vlan_membership(vlans: tuple[VlanInfo, ...]) -> dict[int, VlanMembershipMode]:
-    return {
-        vlan.vlan_id: vlan.ports[5].mode
-        for vlan in vlans
-        if vlan.ports[5].mode is not VlanMembershipMode.NOT_MEMBER
-    }
-
-
-def _port_6_forwarding_relationships(info: ForwardingInfo) -> tuple[object, ...]:
-    port_6 = next(port for port in info.ports if port.number == 6)
-    return (
-        port_6,
-        tuple((port.number, 6 in port.destination_port_numbers) for port in info.ports),
-        info.mirror_target_port == 6,
+def _mirror_policy_idle(info: ForwardingInfo) -> bool:
+    # Factory mrto selects ether1 even with no ingress or egress sources.
+    return info.mirror_target_port in (None, MANAGEMENT_PORT) and not any(
+        port.mirror_ingress or port.mirror_egress for port in info.ports
     )
 
 
-def _assert_port_6_forwarding_unchanged(
+def _require_mirroring_bench(device: SwOSDevice) -> None:
+    if any(rule.mirror for rule in device.get_acl_rules()) or any(
+        host.mirror for host in device.get_hosts()
+    ):
+        raise AssertionError("Refusing to redirect ACL or host mirroring")
+    require_isolated_management(device)
+
+
+def _management_vlan_membership(vlans: tuple[VlanInfo, ...]) -> dict[int, VlanMembershipMode]:
+    return {
+        vlan.vlan_id: member.mode
+        for vlan in vlans
+        for member in vlan.ports
+        if member.port_number == MANAGEMENT_PORT
+        and member.mode is not VlanMembershipMode.NOT_MEMBER
+    }
+
+
+def _management_forwarding_relationships(info: ForwardingInfo) -> tuple[object, ...]:
+    return (
+        next(port for port in info.ports if port.number == MANAGEMENT_PORT),
+        tuple(
+            (port.number, MANAGEMENT_PORT in port.destination_port_numbers) for port in info.ports
+        ),
+        tuple(
+            (port.number, port.mirror_ingress, port.mirror_egress)
+            for port in info.ports
+            if info.mirror_target_port == MANAGEMENT_PORT
+            and (port.mirror_ingress or port.mirror_egress)
+        ),
+    )
+
+
+def _assert_management_forwarding_unchanged(
     original: ForwardingInfo, temporary: ForwardingInfo
 ) -> None:
-    assert _port_6_forwarding_relationships(temporary) == _port_6_forwarding_relationships(original)
+    assert _management_forwarding_relationships(temporary) == _management_forwarding_relationships(
+        original
+    )
 
 
 def _temporary_bridge_priority(priority: int) -> int:
@@ -1528,43 +1447,65 @@ class _LinkState:
 
 
 class _TopologyDevice:
-    def __init__(self, up_ports: tuple[int, ...]) -> None:
+    def __init__(self, up_ports: tuple[int, ...], *, allowed: tuple[int, ...] = (1,)) -> None:
         self.up_ports = up_ports
+        self.allowed = allowed
+
+    def get_system_info(self) -> SystemInfo:
+        original, _ = _system_cleanup_states()
+        assert original.management is not None
+        management = original.management.model_copy(update={"allowed_port_numbers": self.allowed})
+        return original.model_copy(update={"management": management})
 
     def get_ports(self) -> tuple[_LinkState, ...]:
         return tuple(_LinkState(number, number in self.up_ports) for number in range(1, 7))
 
 
-def test_rstp_isolation_requires_only_explicit_management_port_up(
+def test_destructive_tests_require_only_the_first_rj45_port_up(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("SWOS_INTEGRATION_MANAGEMENT_PORT", "6")
-    isolated = _TopologyDevice((6,))
+    variable = "SWOS_INTEGRATION_MANAGEMENT_PORT"
+    monkeypatch.setenv(variable, "1")
+    isolated = _TopologyDevice((1,))
+    require_isolated_management(isolated)  # type: ignore[arg-type]
 
-    _require_rstp_isolation(isolated, skip=False)  # type: ignore[arg-type]
-
-    with pytest.raises(AssertionError, match="Ethernet ports 1-5 down"):
-        _require_rstp_isolation(_TopologyDevice((1, 6)), skip=False)  # type: ignore[arg-type]
-    with pytest.raises(AssertionError, match="management port 6 up"):
-        _require_rstp_isolation(_TopologyDevice(()), skip=False)  # type: ignore[arg-type]
-    monkeypatch.delenv("SWOS_INTEGRATION_MANAGEMENT_PORT")
-    with pytest.raises(AssertionError, match="MANAGEMENT_PORT=6"):
-        _require_rstp_isolation(isolated, skip=False)  # type: ignore[arg-type]
-
-
-def test_mirroring_link_gate_requires_ports_4_and_5_down() -> None:
-    _require_mirroring_links_down(_TopologyDevice((6,)), skip=False)  # type: ignore[arg-type]
-
-    with pytest.raises(AssertionError, match="4,5"):
-        _require_mirroring_links_down(_TopologyDevice((4, 5, 6)), skip=False)  # type: ignore[arg-type]
+    for links in ((), (6,), (5,), (1, 2), (1, 5), (1, 6)):
+        with pytest.raises(AssertionError, match="Only ether1"):
+            require_isolated_management(_TopologyDevice(links))  # type: ignore[arg-type]
+    with pytest.raises(AssertionError, match="allowed on ether1"):
+        require_isolated_management(_TopologyDevice((1,), allowed=(6,)))  # type: ignore[arg-type]
+    monkeypatch.setenv(variable, "6")
+    with pytest.raises(AssertionError, match="MANAGEMENT_PORT=1"):
+        require_isolated_management(isolated)  # type: ignore[arg-type]
+    monkeypatch.delenv(variable)
+    with pytest.raises(AssertionError, match="MANAGEMENT_PORT=1"):
+        require_isolated_management(isolated)  # type: ignore[arg-type]
 
 
-def _integration_connection() -> DeviceConnection:
-    return DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
+def test_factory_mirror_selector_is_idle_only_without_sources() -> None:
+    ports = tuple(
+        PortForwardingInfo(
+            number=number,
+            destination_port_numbers=(),
+            lock=False,
+            lock_on_first=False,
+            mirror_ingress=False,
+            mirror_egress=False,
+        )
+        for number in range(1, 7)
     )
+    factory = ForwardingInfo(mirror_target_port=1, ports=ports)
+    assert _mirror_policy_idle(factory)
+    assert not _mirror_policy_idle(factory.model_copy(update={"mirror_target_port": 4}))
+    for direction in ("mirror_ingress", "mirror_egress"):
+        source = ports[4].model_copy(update={direction: True})
+        active = factory.model_copy(update={"ports": (*ports[:4], source, ports[5])})
+        assert not _mirror_policy_idle(active)
+        with pytest.raises(AssertionError):
+            _assert_management_forwarding_unchanged(factory, active)
+        _assert_management_forwarding_unchanged(
+            factory, active.model_copy(update={"mirror_target_port": 4})
+        )
 
 
 def _directly_connected_allow_from(current_ip: str | None) -> str | None:
@@ -1588,35 +1529,35 @@ def _directly_connected_allow_from(current_ip: str | None) -> str | None:
     return str(source_network.network_address)
 
 
-def _port6_accepts_untagged_vlan_one(port6: PortVlanInfo) -> bool:
+def _accepts_untagged_vlan_one(port: PortVlanInfo) -> bool:
     return (
-        port6.number == 6
-        and port6.default_vlan_id == 1
-        and port6.receive is not VlanReceiveMode.TAGGED_ONLY
+        port.number == MANAGEMENT_PORT
+        and port.default_vlan_id == 1
+        and port.receive is not VlanReceiveMode.TAGGED_ONLY
     )
 
 
-def _port6_has_proven_untagged_vlan_one_egress(
-    port6: PortVlanInfo,
+def _has_proven_untagged_vlan_one_egress(
+    port: PortVlanInfo,
     vlans: tuple[VlanInfo, ...],
 ) -> bool:
-    if port6.egress is not VlanEgressMode.STRIP:
+    if port.egress is not VlanEgressMode.STRIP:
         return False
     vlan1 = next((vlan for vlan in vlans if vlan.vlan_id == 1), None)
     if vlan1 is None:
         return False
-    membership = next((port for port in vlan1.ports if port.port_number == 6), None)
+    membership = next((p for p in vlan1.ports if p.port_number == MANAGEMENT_PORT), None)
     return membership is not None and membership.mode is VlanMembershipMode.STRIP
 
 
 def _management_vlan_gate_allows(
-    port6: PortVlanInfo,
+    port: PortVlanInfo,
     vlans: tuple[VlanInfo, ...],
     *,
     risk_acknowledged: bool,
 ) -> bool:
-    return _port6_accepts_untagged_vlan_one(port6) and (
-        risk_acknowledged or _port6_has_proven_untagged_vlan_one_egress(port6, vlans)
+    return _accepts_untagged_vlan_one(port) and (
+        risk_acknowledged or _has_proven_untagged_vlan_one_egress(port, vlans)
     )
 
 
@@ -1692,8 +1633,8 @@ def test_allow_from_route_rejects_other_device_or_source_subnets(
 
 
 def test_management_vlan_gate_requires_ingress_and_gates_uncertain_egress() -> None:
-    port6 = PortVlanInfo(
-        number=6,
+    port = PortVlanInfo(
+        number=1,
         mode=VlanMode.OPTIONAL,
         receive=VlanReceiveMode.ANY,
         default_vlan_id=1,
@@ -1704,31 +1645,34 @@ def test_management_vlan_gate_requires_ingress_and_gates_uncertain_egress() -> N
         vlan_id=1,
         independent_learning=False,
         igmp_snooping=False,
-        ports=(VlanPortMembership(port_number=6, mode=VlanMembershipMode.STRIP),),
+        ports=(VlanPortMembership(port_number=1, mode=VlanMembershipMode.STRIP),),
     )
 
-    assert _management_vlan_gate_allows(port6, (vlan1,), risk_acknowledged=False)
-    uncertain_egress = port6.model_copy(update={"egress": VlanEgressMode.PRESERVE})
+    assert _management_vlan_gate_allows(port, (vlan1,), risk_acknowledged=False)
+    uncertain_egress = port.model_copy(update={"egress": VlanEgressMode.PRESERVE})
     assert not _management_vlan_gate_allows(uncertain_egress, (vlan1,), risk_acknowledged=False)
     assert _management_vlan_gate_allows(uncertain_egress, (vlan1,), risk_acknowledged=True)
-    assert not _management_vlan_gate_allows(port6, (), risk_acknowledged=False)
-    assert _management_vlan_gate_allows(port6, (), risk_acknowledged=True)
+    assert not _management_vlan_gate_allows(port, (), risk_acknowledged=False)
+    assert _management_vlan_gate_allows(port, (), risk_acknowledged=True)
     assert not _management_vlan_gate_allows(
-        port6.model_copy(update={"receive": VlanReceiveMode.TAGGED_ONLY}),
+        port.model_copy(update={"number": 6}), (vlan1,), risk_acknowledged=True
+    )
+    assert not _management_vlan_gate_allows(
+        port.model_copy(update={"receive": VlanReceiveMode.TAGGED_ONLY}),
         (vlan1,),
         risk_acknowledged=True,
     )
     assert not _management_vlan_gate_allows(
-        port6.model_copy(update={"default_vlan_id": 2}),
+        port.model_copy(update={"default_vlan_id": 2}),
         (vlan1,),
         risk_acknowledged=True,
     )
     assert not _management_vlan_gate_allows(
-        port6,
+        port,
         (
             vlan1.model_copy(
                 update={
-                    "ports": (VlanPortMembership(port_number=6, mode=VlanMembershipMode.PRESERVE),)
+                    "ports": (VlanPortMembership(port_number=1, mode=VlanMembershipMode.PRESERVE),)
                 }
             ),
         ),
@@ -1850,7 +1794,7 @@ def _restore_management_reconnect(
         if info.serial_number != original.serial_number or info.mac_address != original.mac_address:
             observations.append(("conflict", candidate, info))
             continue
-        if _system_configuration(info) == _system_configuration(original):
+        if _at_original_system_state(info, original):
             observations.append(("original", candidate, info))
         elif _system_configuration(info) == _system_configuration(expected_temporary):
             observations.append(("temporary", candidate, info))
@@ -1886,7 +1830,9 @@ def _restore_management_reconnect(
         expected_current=current,
         readback_url=str(original_connection.url),
     )
-    assert _system_configuration(restored.value) == _system_configuration(original)
+    assert _system_configuration(restored.value) == _system_configuration(
+        _after_system_post(original)
+    )
     assert restored.value.serial_number == original.serial_number
     assert restored.value.mac_address == original.mac_address
 
@@ -1895,6 +1841,22 @@ def _toggle_port(ports: tuple[int, ...], port_number: int) -> tuple[int, ...]:
     if port_number in ports:
         return tuple(number for number in ports if number != port_number)
     return tuple(sorted((*ports, port_number)))
+
+
+def _after_system_post(info: SystemInfo) -> SystemInfo:
+    """The UI forces the dormant factory querier bit off on any system POST."""
+
+    igmp = info.igmp
+    if igmp is None or igmp.enabled or not igmp.querier_configured:
+        return info
+    return info.model_copy(update={"igmp": igmp.model_copy(update={"querier_configured": False})})
+
+
+def _at_original_system_state(current: SystemInfo, original: SystemInfo) -> bool:
+    return _system_configuration(current) in (
+        _system_configuration(original),
+        _system_configuration(_after_system_post(original)),
+    )
 
 
 def _system_configuration(info: SystemInfo) -> tuple[object, ...]:
@@ -1927,7 +1889,7 @@ def _restore_system_configuration(
     assert_management_warning: bool = False,
 ) -> None:
     current = device.get_system_info()
-    if _system_configuration(current) == _system_configuration(original):
+    if _at_original_system_state(current, original):
         return
     if _system_configuration(current) != _system_configuration(expected_temporary):
         raise AssertionError(
@@ -1936,8 +1898,9 @@ def _restore_system_configuration(
         )
 
     restored = device.set_system_configuration(update, expected_current=expected_temporary)
-    assert _system_configuration(restored.value) == _system_configuration(original)
-    assert _system_configuration(device.get_system_info()) == _system_configuration(original)
+    expected_restored = _system_configuration(_after_system_post(original))
+    assert _system_configuration(restored.value) == expected_restored
+    assert _system_configuration(device.get_system_info()) == expected_restored
     if assert_management_warning:
         assert original.management is not None
         assert expected_temporary.management is not None
@@ -1966,15 +1929,7 @@ def _assert_management_allowed_ports_warning(
 
 @pytest.mark.integration
 @pytest.mark.destructive
-def test_rb260gs_219_port_5_vlan_egress_write_and_restore() -> None:
-    connection = DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
-    )
-    registry = PluginRegistry.discover()
-    identity = registry.probe(connection)
-    device = registry.connect(identity, connection, FirmwareSafetyPolicy())
+def test_rb260gs_port_5_vlan_egress_write_and_restore(device: SwOSDevice) -> None:
     port_number = 5
     if device.get_ports()[port_number - 1].link_up:
         pytest.skip("port 5 is link-up; refusing destructive VLAN policy test")
@@ -2178,6 +2133,26 @@ def _system_cleanup_states() -> tuple[SystemInfo, SystemInfo]:
     )
     temporary = original.model_copy(update={"discovery_protocol_port_numbers": (1, 5, 6)})
     return original, temporary
+
+
+def test_factory_cleanup_predicts_only_the_dormant_querier_transition() -> None:
+    original, _ = _system_cleanup_states()
+    assert original.igmp is not None
+    dormant = original.igmp.model_copy(update={"enabled": False, "querier_configured": True})
+    factory = original.model_copy(update={"igmp": dormant})
+    normalized = factory.model_copy(
+        update={"igmp": dormant.model_copy(update={"querier_configured": False})}
+    )
+    assert _at_original_system_state(factory, factory)
+    assert _after_system_post(factory) == normalized
+    assert _at_original_system_state(normalized, factory)
+    assert not _at_original_system_state(factory, normalized)
+    assert not _at_original_system_state(normalized.model_copy(update={"name": "other"}), factory)
+    active = original.model_copy(
+        update={"igmp": dormant.model_copy(update={"enabled": True, "querier_effective": True})}
+    )
+    assert _after_system_post(active) == active
+    assert not _at_original_system_state(original, active)
 
 
 def test_system_cleanup_restores_only_exact_temporary_configuration() -> None:

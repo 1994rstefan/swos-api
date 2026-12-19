@@ -1,8 +1,6 @@
-import os
-
 import pytest
 from pydantic import SecretStr
-from swos_core import DeviceConnection, PasswordUpdate, PluginRegistry
+from swos_core import DeviceConnection, PasswordUpdate, PluginRegistry, SwOSDevice
 from swos_core.safety import FirmwareSafetyPolicy
 
 TEMPORARY_ADMIN_PASSWORD = "SwOS-rotate-298"
@@ -12,12 +10,9 @@ RESET_REQUIRED = "Administrator credential state is unknown; manual device reset
 @pytest.mark.integration
 @pytest.mark.destructive
 @pytest.mark.password_rotation
-def test_rb260gs_219_admin_password_rotation_and_restore() -> None:
-    connection = DeviceConnection(
-        url=os.environ.get("SWOS_INTEGRATION_URL", "http://192.168.88.1"),
-        username=os.environ.get("SWOS_INTEGRATION_USERNAME", "admin"),
-        password=os.environ.get("SWOS_INTEGRATION_PASSWORD", ""),
-    )
+def test_rb260gs_admin_password_rotation_and_restore(
+    device: SwOSDevice, connection: DeviceConnection, registry: PluginRegistry
+) -> None:
     original_password = connection.password
     original_value = original_password.get_secret_value()
     javascript_length = len(original_value.encode("utf-16-le", errors="surrogatepass")) // 2
@@ -30,14 +25,8 @@ def test_rb260gs_219_admin_password_rotation_and_restore() -> None:
     temporary_connection = connection.model_copy(
         update={"password": SecretStr(TEMPORARY_ADMIN_PASSWORD)}
     )
-    registry = PluginRegistry.discover()
     policy = FirmwareSafetyPolicy()
-    identity = registry.probe(connection)
-    assert identity.product_code == "CSS106-5G-1S"
-    assert identity.marketing_name == "RB260GS"
-    assert identity.firmware_version == "2.19"
-    assert identity.build_id == "0x6a181cd5"
-    device = registry.connect(identity, connection, policy)
+    identity = device.identity
     before = device.get_system_info()
 
     try:
