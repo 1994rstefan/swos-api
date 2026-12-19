@@ -393,7 +393,7 @@ def validate_device_name(name: str) -> bytes:
 
 
 def encode_password_update(update: PasswordUpdate, current_password: SecretStr) -> bytes:
-    """Encode the exact CSS106 password body produced by the SwOS 2.19 UI."""
+    """Encode the exact password body produced by the validated CSS106 UI."""
 
     old = _validate_current_password(current_password)
     new = _validate_new_password(update.new_password)
@@ -421,7 +421,7 @@ def encode_password_update(update: PasswordUpdate, current_password: SecretStr) 
 
 
 def validate_password_update(update: PasswordUpdate, current_password: SecretStr) -> None:
-    """Validate both password inputs accepted by the CSS106 2.19 UI."""
+    """Validate both password inputs accepted by the validated CSS106 UI."""
 
     _validate_current_password(current_password)
     _validate_new_password(update.new_password)

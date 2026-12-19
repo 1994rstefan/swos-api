@@ -1574,7 +1574,7 @@ requires-dist = [
 
 [[package]]
 name = "swos-device-css106"
-version = "2.19.post19"
+version = "2.20"
 source = { editable = "packages/devices/css106" }
 dependencies = [
     { name = "swos-core" },

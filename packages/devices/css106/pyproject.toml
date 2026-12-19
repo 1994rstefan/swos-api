@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "swos-device-css106"
-version = "2.19.post19"
+version = "2.20"
 description = "CSS106 device plugin for swos-core"
 readme = "README.md"
 requires-python = ">=3.11"

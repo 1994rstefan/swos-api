@@ -37,6 +37,13 @@ class CSS106Plugin:
                 build_id="0x6a181cd5",
                 marketing_names=("RB260GS",),
             ),
+            SupportRecord(
+                firmware_family=self.family,
+                product_code="CSS106-5G-1S",
+                firmware_version="2.20",
+                build_id="0x6b11519b",
+                marketing_names=("RB260GS",),
+            ),
         )
 
     def probe(self, connection: DeviceConnection) -> DeviceIdentity | None:

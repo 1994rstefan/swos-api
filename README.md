@@ -23,7 +23,8 @@ See [the architecture documentation](docs/architecture.md) for details.
 The independently derived
 [CSS106 2.19 UI function matrix](docs/css106-2.19-ui-function-matrix.md) and its
 [machine-readable manifest](docs/css106-2.19-ui-manifest.json) define field-level
-read/write, validation, scaling, and frontend coverage.
+read/write, validation, scaling, and frontend coverage. The
+[2.20 qualification](docs/css106-2.20-qualification.md) uses the same UI contract.
 
 ## Ansible
 
@@ -178,6 +179,7 @@ Currently supported:
 | Device | Product code | Firmware | Build | Operations |
 | --- | --- | --- | --- | --- |
 | RB260GS | `CSS106-5G-1S` | `2.19` | `0x6a181cd5` | Complete practical local reads; guarded password, system, port, VLAN, RSTP, forwarding, ACL, name, complete SNMP, and static-host writes |
+| RB260GS | `CSS106-5G-1S` | `2.20` | `0x6b11519b` | Same read and guarded write operations; [hardware results](docs/css106-2.20-qualification.md) |
 
 The supported read surface includes system, management, health, port
 configuration/state, complete statistics, SFP diagnostics, forwarding, port

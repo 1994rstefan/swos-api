@@ -92,6 +92,7 @@ from swos_device_css106.protocol import (
 )
 
 FIXTURE = Path(__file__).parent / "fixtures" / "sys.b"
+SYSTEM_220_FIXTURE = FIXTURE.with_name("sys-2.20.b")
 SYSTEM_WRITE_FIXTURE = Path(__file__).parent / "fixtures" / "sys_write.b"
 LINK_FIXTURE = Path(__file__).parent / "fixtures" / "link.b"
 STATS_FIXTURE = Path(__file__).parent / "fixtures" / "stats.b"
@@ -203,10 +204,10 @@ def renamed_link_payload(name: str) -> bytes:
     return link_fixture_payload().replace(b"506f727431", encoded, 1)
 
 
-def renamed_system_payload(name: str) -> bytes:
+def renamed_system_payload(name: str, fixture: Path = FIXTURE) -> bytes:
     encoded = name.encode("ascii").hex().encode("ascii")
     return (
-        fixture_payload()
+        fixture.read_bytes()
         .replace(b"4f666669636520537769746368", encoded, 1)
         .replace(b"igmq:0x01", b"igmq:0x00")
     )
@@ -329,38 +330,62 @@ def acl_fixture_payload() -> bytes:
 
 
 def test_plugin_declares_exact_hardware_validated_support() -> None:
-    record = plugin.support_records()[0]
-
     assert plugin.family == "css106"
     assert plugin.distribution_name == "swos-device-css106"
-    assert record.product_code == "CSS106-5G-1S"
-    assert record.firmware_version == "2.19"
-    assert record.build_id == "0x6a181cd5"
+    assert {
+        (record.product_code, record.firmware_version, record.build_id)
+        for record in plugin.support_records()
+    } == {
+        ("CSS106-5G-1S", "2.19", "0x6a181cd5"),
+        ("CSS106-5G-1S", "2.20", "0x6b11519b"),
+    }
+
+
+@pytest.mark.parametrize(
+    ("version", "build"),
+    [
+        ("2.20", None),
+        ("2.20", "0x6b11519c"),
+        ("2.20", "0x6a181cd5"),
+        ("2.19", "0x6b11519b"),
+        ("2.20.0", "0x6b11519b"),
+        ("2.21", "0x6b11519b"),
+    ],
+)
+def test_default_policy_rejects_unqualified_version_build_pairs(
+    version: str, build: str | None
+) -> None:
+    identity = identity_from_system(parse_payload(SYSTEM_220_FIXTURE.read_bytes()))
+    assert identity is not None
+    untested = identity.model_copy(update={"firmware_version": version, "build_id": build})
+    registry = PluginRegistry([plugin])
+    for write in (False, True):
+        with pytest.raises(UnsupportedFirmwareError):
+            registry.resolve(untested, FirmwareSafetyPolicy(), write=write)
 
 
 def test_installed_entry_point_is_discoverable() -> None:
     assert "css106" in PluginRegistry.discover().known_families
 
 
-def test_probe_and_adapter_normalize_system_data() -> None:
-    transport = FakeTransport(fixture_payload())
+@pytest.mark.parametrize(
+    ("fixture", "version", "build"),
+    [(FIXTURE, "2.19", "0x6a181cd5"), (SYSTEM_220_FIXTURE, "2.20", "0x6b11519b")],
+)
+def test_probe_and_adapter_normalize_system_data(fixture: Path, version: str, build: str) -> None:
+    transport = FakeTransport(fixture.read_bytes())
     tested_plugin = CSS106Plugin(transport_factory=lambda connection: transport)  # type: ignore[arg-type]
     connection = DeviceConnection(url="http://192.0.2.1")
 
-    identity = tested_plugin.probe(connection)
-    assert identity is not None
-    adapter = tested_plugin.create(
-        identity=identity,
-        connection=connection,
-        policy=FirmwareSafetyPolicy(),
-        support=tested_plugin.support_records()[0],
-    )
+    registry = PluginRegistry([tested_plugin])
+    identity = registry.probe(connection)
+    adapter = registry.connect(identity, connection, FirmwareSafetyPolicy())
     info = adapter.get_system_info()
 
     assert identity.product_code == "CSS106-5G-1S"
     assert identity.marketing_name == "RB260GS"
-    assert identity.firmware_version == "2.19"
-    assert identity.build_id == "0x6a181cd5"
+    assert identity.firmware_version == version
+    assert identity.build_id == build
     assert info.name == "Office Switch"
     assert info.uptime_seconds == 0x0012B0F5 // UPTIME_TICKS_PER_SECOND
     assert info.current_ip == "192.168.88.1"
@@ -1322,20 +1347,25 @@ def test_adapter_validates_passwords_before_opening_transport() -> None:
     assert factory_calls == 0
 
 
-def test_adapter_sets_device_name_with_one_complete_system_post_and_verifies_it() -> None:
-    identity = identity_from_system(parse_payload(fixture_payload()))
+@pytest.mark.parametrize("fixture", [FIXTURE, SYSTEM_220_FIXTURE], ids=["2.19", "2.20"])
+def test_adapter_sets_device_name_with_one_complete_system_post_and_verifies_it(
+    fixture: Path,
+) -> None:
+    before = fixture.read_bytes()
+    identity = identity_from_system(parse_payload(before))
     assert identity is not None
-    transport = FakeTransport((fixture_payload(), b"", renamed_system_payload("Core Switch")))
-    adapter = CSS106Plugin(transport_factory=lambda connection: transport).create(  # type: ignore[arg-type]
-        identity=identity,
-        connection=DeviceConnection(url="http://192.0.2.1"),
-        policy=FirmwareSafetyPolicy(),
-        support=plugin.support_records()[0],
+    after = renamed_system_payload("Core Switch", fixture)
+    transport = FakeTransport((before, b"", after, after))
+    tested_plugin = CSS106Plugin(transport_factory=lambda connection: transport)  # type: ignore[arg-type]
+    registry = PluginRegistry([tested_plugin])
+    adapter = registry.connect(
+        identity, DeviceConnection(url="http://192.0.2.1"), FirmwareSafetyPolicy()
     )
 
     result = adapter.set_device_name(DeviceNameUpdate(name="Core Switch"))
 
     assert result.changed
+    assert result.value.identity == identity
     assert result.value.name == "Core Switch"
     assert result.value.igmp is not None
     assert not result.value.igmp.querier_configured
@@ -1350,6 +1380,9 @@ def test_adapter_sets_device_name_with_one_complete_system_post_and_verifies_it(
         b"avln:0x00,ivl:0x00,igmp:0x00,igmq:0x00,igfl:0x00,igve:0x00,pdsc:0x3f}",
         {"Content-Type": "text/plain"},
     )
+    repeated = adapter.set_device_name(DeviceNameUpdate(name="Core Switch"))
+    assert not repeated.changed
+    assert transport.requests[3:] == [("GET", "/sys.b")]
 
 
 def test_adapter_skips_device_name_post_when_already_configured() -> None:
@@ -4034,8 +4067,9 @@ def test_unknown_product_is_not_claimed() -> None:
     assert identity_from_system(data) is None
 
 
-def test_untested_css106_product_is_detected_but_rejected() -> None:
-    payload = fixture_payload().replace(
+@pytest.mark.parametrize("fixture", [FIXTURE, SYSTEM_220_FIXTURE], ids=["2.19", "2.20"])
+def test_untested_css106_product_is_detected_but_rejected(fixture: Path) -> None:
+    payload = fixture.read_bytes().replace(
         b"4353533130362d35472d3153",
         b"4353533130362d31472d34502d3153",
     )
@@ -4051,7 +4085,7 @@ def test_untested_css106_product_is_detected_but_rejected() -> None:
 
 def test_adapter_rejects_identity_change_after_probe() -> None:
     first = fixture_payload()
-    second = first.replace(b"322e3139", b"322e3230")
+    second = SYSTEM_220_FIXTURE.read_bytes()
     responses = iter((first, second))
     tested_plugin = CSS106Plugin(
         transport_factory=lambda connection: FakeTransport(next(responses))  # type: ignore[arg-type]

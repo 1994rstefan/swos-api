@@ -41,15 +41,22 @@ and safe hardware validation where hardware is available. Model capabilities
 must be tested independently even when multiple products share a firmware
 image.
 
+For a new build, compare the decoded UI artifact and protocol shapes, then
+exercise the candidate record locally under the default policy. Use the
+[hardware procedure](../tests/integration/README.md) with the controller on
+the first standard RJ45 port. Publish only after documenting the exact
+hardware results and any omissions.
+
 The current `swos-device-css106` package supports the complete practical local
-read-only web-UI surface for RB260GS (`CSS106-5G-1S`) running SwOS `2.19`, build
-`0x6a181cd5`: system, management, health, port configuration/state, complete
+read-only web-UI surface for RB260GS (`CSS106-5G-1S`) running SwOS `2.19`
+(`0x6a181cd5`) or [`2.20` (`0x6b11519b`)](css106-2.20-qualification.md):
+system, management, health, port configuration/state, complete
 statistics, SFP diagnostics, forwarding, port lock, mirroring, bandwidth
 limits, VLANs, hosts, RSTP, SNMP, learned IGMP groups, and ACL rules.
 Guarded, idempotent device-name, port-name, complete SNMP, per-port RSTP
 enable, per-port forwarding lock/lock-on-first/egress-rate, and per-port VLAN
-policy writes are also supported for this exact hardware, firmware, and build
-combination. Distinct capabilities are independently advertised only for
+policy writes are also supported for these exact combinations.
+Distinct capabilities are independently advertised only for
 RB260GS. Bridge-global, forwarding-matrix, mirroring, whole VLAN table, and ACL
 writes are safety-bounded and retain separately gated representative hardware
 tests; capability exposure does not imply exhaustive hardware validation.

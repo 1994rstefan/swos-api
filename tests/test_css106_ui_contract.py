@@ -93,6 +93,11 @@ IDENTITY = DeviceIdentity(
     marketing_name="RB260GS",
     build_id="0x6a181cd5",
 )
+# The decoded 2.20 index.html matches the frozen 2.19 artifact byte for byte.
+SHARED_UI_IDENTITIES = (
+    IDENTITY,
+    IDENTITY.model_copy(update={"firmware_version": "2.20", "build_id": "0x6b11519b"}),
+)
 
 
 def _post_group(name: str) -> list[str]:
@@ -257,8 +262,11 @@ def test_manifest_classifies_every_finding_and_derives_classification_totals() -
     assert classifications == MANIFEST["classification_totals"]
 
 
-def test_manifest_matches_exact_public_capabilities_and_api_methods() -> None:
-    adapter = CSS106Adapter(DeviceConnection(url="http://192.0.2.1"), IDENTITY)
+@pytest.mark.parametrize("identity", SHARED_UI_IDENTITIES, ids=lambda item: item.firmware_version)
+def test_manifest_matches_exact_public_capabilities_and_api_methods(
+    identity: DeviceIdentity,
+) -> None:
+    adapter = CSS106Adapter(DeviceConnection(url="http://192.0.2.1"), identity)
 
     assert (
         sorted(adapter.capabilities.features)
@@ -309,7 +317,8 @@ def test_manifest_enum_wire_order_matches_public_enum_order() -> None:
         assert MANIFEST["enums"][name]["wire"] == list(range(len(enum_type)))
 
 
-def test_manifest_post_groups_match_current_serializers() -> None:
+@pytest.mark.parametrize("identity", SHARED_UI_IDENTITIES, ids=lambda item: item.firmware_version)
+def test_manifest_post_groups_match_current_serializers(identity: DeviceIdentity) -> None:
     link_data: dict[str, Any] = {
         "en": 0,
         "nm": [""] * 6,
@@ -318,7 +327,7 @@ def test_manifest_post_groups_match_current_serializers() -> None:
         "dpxc": 0,
         "fct": 0,
     }
-    link, _ = encode_port_name_update(link_data, IDENTITY, PortNameUpdate(number=1, name="p1"))
+    link, _ = encode_port_name_update(link_data, identity, PortNameUpdate(number=1, name="p1"))
 
     system_data: dict[str, Any] = {
         "iptp": 0,
@@ -337,7 +346,7 @@ def test_manifest_post_groups_match_current_serializers() -> None:
         "pdsc": 0,
     }
     system, _ = encode_system_configuration_update(
-        system_data, IDENTITY, SystemConfigurationUpdate(name="switch")
+        system_data, identity, SystemConfigurationUpdate(name="switch")
     )
 
     forwarding_data: dict[str, Any] = {
@@ -350,7 +359,7 @@ def test_manifest_post_groups_match_current_serializers() -> None:
         "or": [0] * 6,
     }
     forwarding, _ = encode_forwarding_port_policy_update(
-        forwarding_data, IDENTITY, ForwardingPortPolicyUpdate(number=1, lock=True)
+        forwarding_data, identity, ForwardingPortPolicyUpdate(number=1, lock=True)
     )
     port_vlan_data: dict[str, Any] = {
         "vlan": [0] * 6,
@@ -360,10 +369,10 @@ def test_manifest_post_groups_match_current_serializers() -> None:
         "vlnh": [0] * 6,
     }
     port_vlan, _ = encode_port_vlan_policy_update(
-        port_vlan_data, IDENTITY, PortVlanPolicyUpdate(number=1, force_vlan_id=True)
+        port_vlan_data, identity, PortVlanPolicyUpdate(number=1, force_vlan_id=True)
     )
     rstp_port, _ = encode_rstp_port_enable_update(
-        {"ena": 0}, IDENTITY, RstpPortEnableUpdate(number=1, enabled=True)
+        {"ena": 0}, identity, RstpPortEnableUpdate(number=1, enabled=True)
     )
     rstp_bridge, _ = encode_rstp_bridge_update(
         {"prio": 0x8000, "cost": 0, "frmc": 0}, RstpBridgeUpdate(cost_mode=RstpCostMode.LONG)
@@ -400,9 +409,9 @@ def test_manifest_post_groups_match_current_serializers() -> None:
         port_numbers=(1,),
     )
     table_payloads = {
-        "static_host_row": encode_static_hosts((host,), IDENTITY),
-        "vlan_table_row": encode_vlans((_vlan(1),), (), IDENTITY),
-        "acl_row": encode_acl_rules((_acl_rule(),), IDENTITY),
+        "static_host_row": encode_static_hosts((host,), identity),
+        "vlan_table_row": encode_vlans((_vlan(1),), (), identity),
+        "acl_row": encode_acl_rules((_acl_rule(),), identity),
     }
     for name, payload in table_payloads.items():
         row = parse_table_payload(payload)[0]

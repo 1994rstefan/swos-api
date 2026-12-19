@@ -3,7 +3,8 @@
 Device support for the MikroTik CSS106 firmware family.
 
 The current release supports the complete practical local read-only web-UI
-surface for RB260GS (`CSS106-5G-1S`) running SwOS `2.19`, build `0x6a181cd5`.
+surface for RB260GS (`CSS106-5G-1S`) running SwOS `2.19` (`0x6a181cd5`)
+or `2.20` (`0x6b11519b`). Other builds are not implicitly supported.
 This includes system, management, health, port configuration/state, complete
 statistics, SFP diagnostics, forwarding, port lock, mirroring, bandwidth
 limits, VLANs, hosts, RSTP, SNMP, learned IGMP groups, and ACL rules. RB260GSP
@@ -13,21 +14,21 @@ CSS106 reports system uptime in 100 Hz ticks. The adapter normalizes this value
 to whole seconds in the device-independent `SystemInfo` model.
 
 VLAN reads use `/fwd.b` for per-port policy and `/vlan.b` for explicit table
-entries. The table fixture includes synthetic entries because the validated
-device currently has an empty VLAN table.
+entries. The synthetic table fixture complements ordered table write and
+restore cycles on an initially empty device.
 
 Host-table reads combine configured entries from `/host.b` with dynamically
 learned entries from `/!dhost.b`. Protocol fixtures use synthetic locally
 administered MAC addresses rather than addresses observed on hardware.
 
-ACL and learned IGMP tables were empty on the validated device, and no SFP
-module was installed. Their endpoint availability and empty response behavior
-are hardware-validated; populated decoding is covered by UI-derived sanitized
-fixtures. See the repository's `docs/css106-2.19-read-coverage.md` for the exact
-field-level matrix and remaining validation limits.
+ACL and learned IGMP tables were initially empty, and no SFP module was
+installed. Hardware tests include one temporary ACL rule. Populated IGMP
+and SFP diagnostics use synthetic fixtures. See the repository's
+`docs/css106-2.19-read-coverage.md` and `docs/css106-2.20-qualification.md`
+for the field-level matrix and remaining validation limits.
 
 Guarded device-name, port-name, switch-port configuration, and complete SNMP
-configuration writes are supported on the exact RB260GS firmware/build listed
+configuration writes are supported on the exact RB260GS builds listed
 above. The adapter revalidates device identity, reads current state, skips no-op
 changes, sends one `text/plain` POST, and verifies the full relevant writable
 state through a fresh read. Device and port names are limited to 16 printable
@@ -53,7 +54,7 @@ Administrator password rotation is exposed separately through
 JavaScript UTF-16 code units in `U+0000..U+007F`, including controls and DEL;
 the current connection password may be non-ASCII and is limited to
 15 JavaScript UTF-16 code units. Empty passwords are valid. The adapter
-reproduces the SwOS 2.19 UI transform and posts only its lowercase hexadecimal
+reproduces the shared UI transform and posts only its lowercase hexadecimal
 result to `/!pwd.b` using the current credentials. Non-ASCII current code units
 above `0xff` make that result longer than the usual 64 characters, matching the
 UI's untruncated `charCodeAt` behavior. The adapter then creates a new transport
@@ -156,8 +157,9 @@ masks both support ports 1-6. Blank source/destination MAC matches omit
 The separately gated hardware tests exercise conservative representative paths,
 not every fixture-backed field combination: an action-free ACL rule on down port
 5; two p5-only VLAN rows created in an initially empty table; each RSTP bridge
-field in an independent cycle while Ethernet ports 1-5 are down and the active
-management path is port 6; one matrix destination removal; and ingress/egress
+field in an independent cycle with only the first RJ45 port (ether1) linked
+for management; IGMP fast-leave with guarded snooping setup on a factory
+unit; one non-management matrix destination removal; and ingress/egress
 mirroring from down port 5 to down port 4 in separate cycles. Fixture tests
 cover full serialization combinations and positive management of all six ports.
 
