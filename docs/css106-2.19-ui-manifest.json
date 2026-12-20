@@ -318,10 +318,10 @@
     "required_ansible_modules": ["facts", "device_name", "admin_password", "system_configuration", "port_name", "port_configuration", "forwarding_port_policy", "forwarding_matrix", "forwarding_mirroring", "static_hosts", "rstp_port", "rstp_bridge", "snmp_configuration", "snmp_metadata", "vlan_port_policy", "vlan_table", "acl_rules"]
   },
   "classification_totals": {
-    "resolved": 6,
+    "resolved": 7,
     "partially_resolved": 1,
     "explicitly_excluded": 1,
-    "intentional_safety_guard": 9,
+    "intentional_safety_guard": 8,
     "deliberate_extension": 2,
     "documented_normalization": 2,
     "known_limitation": 1
@@ -337,7 +337,7 @@
     {"id": "D08", "severity": "medium", "kind": "non_ui_option", "classification": "deliberate_extension", "summary": "The public mirroring API deliberately supports clearing a target that the UI cannot clear."},
     {"id": "D09", "severity": "medium", "kind": "public_type_coercion", "classification": "resolved", "summary": "Public desired-state booleans now require actual booleans."},
     {"id": "D10", "severity": "medium", "kind": "rejects_ui_value", "classification": "intentional_safety_guard", "summary": "Bridge priority remains restricted to valid STP priority steps rather than every UI-serializable 32-bit value."},
-    {"id": "D11", "severity": "medium", "kind": "intentional_safety_subset", "classification": "intentional_safety_guard", "summary": "Active-link disable and negotiation changes remain blocked despite UI acceptance."},
+    {"id": "D11", "severity": "medium", "kind": "intentional_safety_subset", "classification": "resolved", "summary": "Validation and writes allow disabling and changing negotiation on active ports as in the UI."},
     {"id": "D12", "severity": "low", "kind": "syntax_difference", "classification": "documented_normalization", "summary": "Public MAC and IPv4 inputs retain canonical syntax instead of UI shorthand."},
     {"id": "D13", "severity": "low", "kind": "non_ui_data", "classification": "deliberate_extension", "summary": "Useful uptime, current IP, watchdog, and configured path-cost data remain public read extensions."},
     {"id": "D14", "severity": "low", "kind": "speculative_limit", "classification": "intentional_safety_guard", "summary": "Static host writes retain the firmware forwarding-database bound even though this UI declares no row maximum."},

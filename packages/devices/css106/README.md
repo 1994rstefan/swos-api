@@ -38,8 +38,8 @@ representation. Reads truncate bytes at NUL, combine valid CESU-8 surrogate
 pairs, and reject unpaired surrogates or controls before the terminator. Port writes
 manage all six hardware ports. Port 6 remains physically distinct as the SFP port;
 the firmware UI hides its forced speed and duplex controls, while the wire model and
-public update interfaces remain port-neutral. Active ports cannot be disabled or
-have negotiation changed. Auto negotiation preserves
+public update interfaces remain port-neutral. Administrative state and negotiation
+can be changed regardless of the current link status. Auto negotiation preserves
 the dormant forced speed/duplex fields; forced mode supports 10/100 Mbps and
 full/half duplex. The complete `/link.b` body contains only `en`, `nm`, `an`,
 `spdc`, `dpxc`, and `fct`, preserving every unrelated value. Device-name writes

@@ -346,13 +346,9 @@ class CSS106Adapter:
                 self._identity,
                 update,
             )
-            before_port = before_ports[update.number - 1]
             if expected_state == before_state:
-                return OperationResult[PortInfo](changed=False, value=before_port)
-            if before_port.link_up and _changes_active_port_connectivity(update, before_port):
-                raise InvalidOperationError(
-                    f"Port {update.number} is link-up; active ports cannot be disabled or "
-                    "have negotiation changed"
+                return OperationResult[PortInfo](
+                    changed=False, value=before_ports[update.number - 1]
                 )
 
             transport.request(
@@ -392,11 +388,6 @@ class CSS106Adapter:
             update.negotiation.speed_bps not in (10_000_000, 100_000_000)
         ):
             raise InvalidOperationError("CSS106 forced speed must be 10000000 or 100000000 bps")
-        if current.link_up and _changes_active_port_connectivity(update, current):
-            raise InvalidOperationError(
-                f"Port {update.number} is link-up; active ports cannot be disabled or "
-                "have negotiation changed"
-            )
 
     def set_device_name(self, update: DeviceNameUpdate) -> OperationResult[SystemInfo]:
         """Set the device name with a fresh identity check and complete system write."""
@@ -1565,18 +1556,4 @@ def _rstp_configuration(info: RstpInfo) -> tuple[object, ...]:
             )
             for port in info.ports
         ),
-    )
-
-
-def _changes_active_port_connectivity(update: PortConfigurationUpdate, before: PortInfo) -> bool:
-    if update.enabled is False and before.enabled:
-        return True
-    if update.negotiation == "auto":
-        return not before.auto_negotiation
-    if update.negotiation is None:
-        return False
-    return (
-        before.auto_negotiation
-        or before.configured_speed_bps != update.negotiation.speed_bps
-        or before.configured_full_duplex != (update.negotiation.duplex == "full")
     )

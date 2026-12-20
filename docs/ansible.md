@@ -78,7 +78,9 @@ unreadable, so `admin_password` is the exception: check mode validates the
 password and reports `changed: true`, while a normal run always attempts the
 guarded rotation. In check mode no module calls a core write method. Public
 `SwOSDevice.validate_*` methods enforce the selected plugin's writable-port,
-table, active-link, credential, and metadata constraints without issuing a POST.
+table, credential, and metadata constraints without issuing a POST. On CSS106,
+`port_configuration` accepts disable and negotiation changes on active ports
+in both check mode and normal operation.
 
 System, ACL, RSTP, forwarding, static-host, and VLAN modules pass the same fresh
 read to the core API as the expected baseline for guarded writes. The plugin

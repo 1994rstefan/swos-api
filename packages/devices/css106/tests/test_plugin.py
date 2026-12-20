@@ -894,33 +894,49 @@ def test_adapter_skips_post_for_port_configuration_no_op() -> None:
     assert transport.requests == [("GET", "/sys.b"), ("GET", "/link.b")]
 
 
+@pytest.mark.parametrize("fixture", [FIXTURE, SYSTEM_220_FIXTURE], ids=["2.19", "2.20"])
 @pytest.mark.parametrize(
-    "update",
+    ("update", "field"),
     [
-        PortConfigurationUpdate(number=1, enabled=False),
-        PortConfigurationUpdate(
-            number=1,
-            negotiation=ForcedPortNegotiation(speed_bps=100_000_000, duplex="full"),
+        (PortConfigurationUpdate(number=4, enabled=False), b"en"),
+        (
+            PortConfigurationUpdate(
+                number=4,
+                negotiation=ForcedPortNegotiation(speed_bps=100_000_000, duplex="full"),
+            ),
+            b"an",
         ),
     ],
 )
-def test_adapter_rejects_connectivity_changes_on_active_port(
-    update: PortConfigurationUpdate,
+def test_active_port_allows_validation_and_verified_configuration(
+    fixture: Path, update: PortConfigurationUpdate, field: bytes
 ) -> None:
-    identity = identity_from_system(parse_payload(fixture_payload()))
+    system = fixture.read_bytes()
+    identity = identity_from_system(parse_payload(system))
     assert identity is not None
-    transport = FakeTransport((fixture_payload(), link_fixture_payload()))
-    adapter = CSS106Plugin(transport_factory=lambda connection: transport).create(  # type: ignore[arg-type]
-        identity=identity,
-        connection=DeviceConnection(url="http://192.0.2.1"),
-        policy=FirmwareSafetyPolicy(),
-        support=plugin.support_records()[0],
+    before = link_fixture_payload()
+    after = before.replace(field + b":0x3f", field + b":0x37").replace(b"lnk:0x2f", b"lnk:0x27")
+    current = ports_from_link_payload(parse_payload(before), identity)[3]
+    assert current.link_up
+    transport = FakeTransport((system, before, b"", after))
+    tested_plugin = CSS106Plugin(transport_factory=lambda connection: transport)  # type: ignore[arg-type]
+    device = PluginRegistry([tested_plugin]).connect(
+        identity, DeviceConnection(url="http://192.0.2.1"), FirmwareSafetyPolicy()
     )
 
-    with pytest.raises(InvalidOperationError, match="link-up"):
-        adapter.set_port_configuration(update)
+    device.validate_port_configuration(update, current=current)
+    assert transport.requests == []
+    result = device.set_port_configuration(update)
 
-    assert transport.requests == [("GET", "/sys.b"), ("GET", "/link.b")]
+    assert result.changed
+    assert result.value == ports_from_link_payload(parse_payload(after), identity)[3]
+    assert transport.requests == [
+        ("GET", "/sys.b"),
+        ("GET", "/link.b"),
+        ("POST", "/link.b"),
+        ("GET", "/link.b"),
+    ]
+    assert field + b":0x37" in transport.request_details[2][2]
 
 
 def test_adapter_rejects_nonexistent_port_before_post() -> None:
@@ -3459,7 +3475,7 @@ def test_adapter_dry_run_validation_uses_normalized_state_without_transport() ->
     assert transport.requests == []
 
 
-def test_adapter_dry_run_rejects_active_port_change_and_static_host_overflow() -> None:
+def test_adapter_dry_run_rejects_static_host_overflow() -> None:
     identity = identity_from_system(parse_payload(fixture_payload()))
     assert identity is not None
     transport = FakeTransport(b"")
@@ -3469,18 +3485,10 @@ def test_adapter_dry_run_rejects_active_port_change_and_static_host_overflow() -
         policy=FirmwareSafetyPolicy(),
         support=plugin.support_records()[0],
     )
-    port = ports_from_link_payload(parse_payload(link_fixture_payload()), identity)[0]
-    active = port.model_copy(
-        update={"link_up": True, "speed_bps": 100_000_000, "full_duplex": True}
-    )
     host = static_hosts_from_payload(parse_table_payload(static_host_fixture_payload()), identity)[
         0
     ]
 
-    with pytest.raises(InvalidOperationError, match="link-up"):
-        adapter.validate_port_configuration(
-            PortConfigurationUpdate(number=1, enabled=False), current=active
-        )
     with pytest.raises(InvalidOperationError, match=f"cannot exceed {MAX_STATIC_HOSTS}"):
         adapter.validate_static_hosts(tuple(host for _ in range(MAX_STATIC_HOSTS + 1)))
 
